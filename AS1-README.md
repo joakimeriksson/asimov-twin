@@ -1,0 +1,174 @@
+# asimsim: the Asimov 1 humanoid, emulated
+
+Status: phase 0 (planning) done, waiting for review. Phase 6 (the MuJoCo
+bridge, below) runs against a fake emulator client; see
+[AS1-PLAN.md](AS1-PLAN.md).
+
+The Asimov 1 has two computers. This repository ties emulators of both
+together and puts them in a physics simulation of the robot.
+
+| On the robot | Emulated by | Role |
+|---|---|---|
+| Radxa CM5 on the Motion Control Board (torso) | [sbc-emu](https://github.com/joakimeriksson/sbc-emu) `--board asimov-mcb` (planned) | Motion control: six CAN buses to 25 actuators, IMU |
+| Raspberry Pi 5 (head) | [sbc-emu](https://github.com/joakimeriksson/sbc-emu) `--board pi5` (planned) | Media and networking: microphones, speaker, camera |
+
+The hardware models (boards, chips, buses) live in sbc-emu. This
+repository holds what is specific to the robot: the MuJoCo bridge, the
+actuator models, the run scripts and the demos.
+
+Hardware source: [menloresearch/asimov-1](https://github.com/menloresearch/asimov-1)
+(schematics, device tree overlay, MuJoCo model).
+
+Asimov is a product of Menlo Research. This is an independent project,
+not affiliated with or endorsed by Menlo Research; the name only says
+which hardware it emulates.
+
+## Getting the hardware sources
+
+```sh
+sh scripts/fetch-asimov-1.sh          # asimov-1 electrical/ and sim-model/ into external/ (pinned)
+python3 scripts/hwmap.py --check      # the CAN bus map, IMU, HAT pins, read from the KiCad PCBs
+```
+
+`external/` is fetched, never committed.
+
+## Bridge (phase 6)
+
+`bridge/` is the lock-step co-simulator. It listens for sbc-emu's
+`--board asimov-mcb` lock-step link, plays the robot's 25 ENCOS motors on
+the five motor CAN buses, and steps Menlo's 25-DoF MuJoCo model at 1 kHz.
+
+```sh
+MESHES=1 sh scripts/fetch-asimov-1.sh        # the model's STL meshes
+sh scripts/setup.sh                          # external/encos/ (the codec's sources; tests cross-check them)
+sh scripts/run-bridge-selftest.sh            # codec, wire format, 10 s standing, determinism
+uv run --project bridge python -m bridge     # listen on 127.0.0.1:7600, outputs to out/bridge/
+uv run --project bridge python -m bridge --help
+```
+
+Each session writes `out/bridge/trace.csv` (every 10 ms by default: base
+position and orientation, then q, qd and torque per joint),
+`can.ndjson` (every frame both ways) and `summary.json` (pelvis height
+min/max after release, frame counts, the trace's SHA-256). Same inputs
+give byte-identical outputs.
+
+- **Protocol:** NDJSON over TCP, `hello`/`step`/`done`/`stop`, times in
+  ns of the board's virtual time, period 1 ms (AS1-PLAN decision 5; the
+  frozen spec is in the docstring of `bridge/cosim.py`, and
+  `bridge/tests/test_protocol.py` pins it byte for byte).
+- **Codec:** `bridge/encos.py`, every field cited to ENCOS's debug manual
+  V1.16 (MIT command §9.1.1, type 1 reply §10.1, per-model ranges table
+  9-1, queries §9.3/§10.5, 0x7FF §7.2/§8.1).
+- **Motor model:** per command the motor stores the MIT setpoints and
+  applies `kp*(p_des-q) + kd*(v_des-qd) + t_ff` every physics step,
+  clamped to the joint's `actuatorfrcrange` (torque actuators added at
+  load time; Menlo's XML is not edited). No command: zero torque. ENCOS's
+  500 ms heartbeat: a motor that gets no command for 500 ms goes back to
+  zero torque (`--no-heartbeat` turns that off).
+- **Gantry:** the pelvis is welded in place (feet 1 mm above the floor)
+  while the guest boots. It is released 500 ms after every leg motor has
+  had a command with non-zero gain or torque (`--release-delay-ms`), or at
+  `--release-at SECONDS`; `--gantry` never releases. On release the base
+  is set down so the feet are 1 mm above the floor.
+- **Standing:** `bridge/standing.py` holds the pose and gains that keep
+  the model up for 10 s with pure joint PD (hips/knees kp 300, kd 5;
+  ankles 200/5 pitch, 100/3 roll; see the file). The ankles must be
+  stiffer than the body as an inverted pendulum (m·g·h ≈ 210 N·m/rad,
+  shared by two ankles): with ankle pitch kp 80, or hip/knee kp 150, the
+  model falls within seconds.
+
+Assumed, until known:
+
+- Ankle A drives ankle pitch and ankle B ankle roll, one-to-one (open
+  question 1: the linkage geometry is not published).
+- A motor's position is the MuJoCo joint coordinate (zero offset 0, same
+  sign; elbows read their `ref` of ±0.785 rad in the model pose). The real
+  motors' zero and direction are not known.
+- Reply latency 0.5 ms (`--latency-us`), optionally plus seeded uniform
+  jitter (`--jitter-us`, `--seed`; Menlo's own emulator uses 0.4-2 ms).
+  A reply leaves at max(t1, t_cmd + latency), and replies on one bus are
+  spaced by their frame time at 1 Mbit/s. The reported state is the
+  joint state at the end of the period the command arrived in.
+- The battery bus (`can_bms`) carries nothing. Only MIT commands,
+  parameter queries (codes 1-4, 22-28) and the 0x7FF ID query / set zero
+  are answered; other ENCOS modes are counted and ignored.
+- No IMU yet: phase 5's LSM6DSV samples will ride the same link.
+
+The motors (CAN IDs from Menlo's RPU image; models from the actuator
+table in AS1-PLAN.md):
+
+| Bus | CAN ID | Motor | MuJoCo joint | ENCOS model |
+|---|---|---|---|---|
+| `can_left_leg` | 0x01 | left hip pitch | `left_hip_pitch_joint` | EC-A6416-P2-25 |
+| `can_left_leg` | 0x02 | left hip roll | `left_hip_roll_joint` | EC-A5013-H17-100 |
+| `can_left_leg` | 0x03 | left hip yaw | `left_hip_yaw_joint` | EC-A3814-H14-107 |
+| `can_left_leg` | 0x04 | left knee | `left_knee_joint` | EC-A4315-P2-36 |
+| `can_left_leg` | 0x05 | left ankle A | `left_ankle_pitch_joint` | EC-A4310-P2-36 |
+| `can_left_leg` | 0x06 | left ankle B | `left_ankle_roll_joint` | EC-A4310-P2-36 |
+| `can_right_leg` | 0x07 | right hip pitch | `right_hip_pitch_joint` | EC-A6416-P2-25 |
+| `can_right_leg` | 0x08 | right hip roll | `right_hip_roll_joint` | EC-A5013-H17-100 |
+| `can_right_leg` | 0x09 | right hip yaw | `right_hip_yaw_joint` | EC-A3814-H14-107 |
+| `can_right_leg` | 0x0A | right knee | `right_knee_joint` | EC-A4315-P2-36 |
+| `can_right_leg` | 0x0B | right ankle A | `right_ankle_pitch_joint` | EC-A4310-P2-36 |
+| `can_right_leg` | 0x0C | right ankle B | `right_ankle_roll_joint` | EC-A4310-P2-36 |
+| `can_left_arm` | 0x0D | left shoulder pitch | `left_shoulder_pitch_joint` | EC-A5013-H17-100 |
+| `can_left_arm` | 0x0E | left shoulder roll | `left_shoulder_roll_joint` | EC-A4315-P2-36 |
+| `can_left_arm` | 0x0F | left shoulder yaw | `left_shoulder_yaw_joint` | EC-A3814-H14-107 |
+| `can_left_arm` | 0x10 | left elbow | `left_elbow_joint` | EC-A4310-P2-36 |
+| `can_left_arm` | 0x11 | left wrist yaw | `left_wrist_yaw_joint` | EC-A4310-P2-36 |
+| `can_right_arm` | 0x12 | right shoulder pitch | `right_shoulder_pitch_joint` | EC-A5013-H17-100 |
+| `can_right_arm` | 0x13 | right shoulder roll | `right_shoulder_roll_joint` | EC-A4315-P2-36 |
+| `can_right_arm` | 0x14 | right shoulder yaw | `right_shoulder_yaw_joint` | EC-A3814-H14-107 |
+| `can_right_arm` | 0x15 | right elbow | `right_elbow_joint` | EC-A4310-P2-36 |
+| `can_right_arm` | 0x16 | right wrist yaw | `right_wrist_yaw_joint` | EC-A4310-P2-36 |
+| `can_waist_neck` | 0x17 | waist yaw | `waist_yaw_joint` | EC-A6416-P2-25 |
+| `can_waist_neck` | 0x18 | neck yaw | `neck_yaw_joint` | EC-A4310-P2-36 |
+| `can_waist_neck` | 0x19 | neck pitch | `neck_pitch_joint` | EC-A4310-P2-36 |
+
+## Stand-still, closed loop (phase 7)
+
+```sh
+SBC_EMU=../sbc-emu scripts/run-standstill.sh
+```
+
+The whole loop:
+
+1. The emulated motion control board (sbc-emu `--board asimov-mcb`) boots Debian's kernel.
+2. It brings up the five motor buses by SPI device, then runs our controller (`controller/standstill.rs`).
+3. The controller sends each of the 25 motors its ENCOS MIT command at 200 Hz over SocketCAN, through the real `mcp251xfd` driver and the emulated MCP2518FDs.
+4. The bridge plays the motors against the MuJoCo model, in lock-step with the board (`--cosim`; sbc-emu's `docs/cosim.md`).
+5. The robot hangs on the gantry until every leg motor is commanded, then stands on its own.
+
+The script fails unless:
+
+- every motor answered every command, without an error;
+- the robot stood at least 10 s after the release;
+- the pelvis height stayed within 2 cm.
+
+Output goes to `out/standstill/`:
+
+- `console.log`: the board's console;
+- `session.ndjson`: the lock-step session, which `--can-replay` can rerun;
+- the bridge's `trace.csv` and `summary.json`.
+
+About the controller:
+
+- It is a plain program: it holds the pose and leaves the PD control to the motors (the MIT command carries position and gains).
+- Its command file comes from the bridge's codec (`controller/frames.py`: pose and gains from `bridge/standing.py`), so the ENCOS format lives in one place.
+- It is `#![no_std]` Rust with raw Linux system calls. It builds as a static aarch64 binary with the Rust target and linker that rustup already has (`controller/build.sh`), with no C cross-compiler or musl target.
+- `run-standstill.sh` appends it, with its command file, to the CM5 fixture's initramfs.
+
+Result (2026-12-06):
+
+- The board ran 14.3 s of virtual time: boot, buses up at 2.2 s, then 12 s of control. That was 14,264 lock-step exchanges.
+- 60,000 commands got 60,000 replies, with 0 errors.
+- The gantry released at 2.76 s. After that the robot stood for 11.5 s, pelvis height 0.610-0.616 m.
+- `scripts/check-standstill-repeat.sh` runs it twice. The lock-step sessions and the physics traces are byte-identical: every CAN frame at the same nanosecond.
+  - That needs reproducible inputs. `controller/mkcpio.py` writes the controller's archive with fixed inodes and times, and the board's console gets no keyboard.
+- A run takes about 95 s of wall time on an M-series Mac, about 6.6 times slower than real time, with 1 ms lock-step exchanges.
+
+Not yet:
+
+- The IMU is not modelled (phase 5), so the controller has no balance feedback: the motors' PD holds a crouch.
+- Menlo's own firmware is not run.
+- The ankle A/B mapping is assumed (AS1-PLAN open question 1).

@@ -1,0 +1,18 @@
+[project]
+name = "asimov-twin-bridge"
+version = "0.1.0"
+description = "Lock-step co-simulator: the Asimov 1's 25 ENCOS motors on CAN, against its MuJoCo model"
+requires-python = ">=3.11"
+dependencies = [
+    "mujoco>=3.4.0",
+    "numpy",
+    "pytest",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+# The package is the `bridge/` directory itself; import it from the repository root.
+pythonpath = [".."]
+testpaths = ["tests"]

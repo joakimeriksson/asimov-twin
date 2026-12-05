@@ -1,0 +1,74 @@
+"""python -m bridge: listen for sbc-emu's lock-step link and play the 25 motors.
+
+    uv run --project bridge python -m bridge [--listen 127.0.0.1:7600] [--out out/bridge]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from .cosim import DEFAULT_LATENCY_NS, DEFAULT_RELEASE_DELAY_NS, Bridge, Options, listen, serve_connection
+from .robot import mapping_table
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(prog="python -m bridge", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--listen", default="127.0.0.1:7600", help="HOST:PORT to listen on (default %(default)s)")
+    p.add_argument("--out", type=Path, default=Path("out/bridge"), help="output directory (trace.csv, can.ndjson, summary.json)")
+    p.add_argument("--latency-us", type=float, default=DEFAULT_LATENCY_NS / 1000, help="reply latency (default %(default)s µs)")
+    p.add_argument("--jitter-us", type=float, default=0.0, help="extra seeded uniform reply delay 0..J µs (Menlo's emulator: latency 400, jitter 1600)")
+    p.add_argument("--seed", type=int, default=0, help="jitter seed")
+    p.add_argument("--gantry", action="store_true", help="never release the base")
+    p.add_argument("--release-at", type=float, metavar="SECONDS", help="release the base at this virtual time")
+    p.add_argument("--release-delay-ms", type=float, default=DEFAULT_RELEASE_DELAY_NS / 1e6, help="release this long after every leg motor got an enabled command (default %(default)s)")
+    p.add_argument("--no-heartbeat", action="store_true", help="motors keep their last command forever (ENCOS: 500 ms timeout)")
+    p.add_argument("--trace-every", type=int, default=10, help="trace row every N ms of virtual time (default %(default)s)")
+    p.add_argument("--keep-listening", action="store_true", help="after a session ends, wait for the next connection")
+    p.add_argument("--print-map", action="store_true", help="print the bus/CAN ID/joint table and exit")
+    return p.parse_args(argv)
+
+
+def options(a: argparse.Namespace) -> Options:
+    return Options(
+        latency_ns=int(round(a.latency_us * 1000)),
+        jitter_ns=int(round(a.jitter_us * 1000)),
+        seed=a.seed,
+        gantry=a.gantry,
+        release_at_ns=None if a.release_at is None else int(round(a.release_at * 1e9)),
+        release_delay_ns=int(round(a.release_delay_ms * 1e6)),
+        heartbeat_ns=0 if a.no_heartbeat else Options.heartbeat_ns,
+        trace_every=a.trace_every,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    a = parse_args(argv)
+    if a.print_map:
+        print(mapping_table())
+        return 0
+    host, _, port = a.listen.rpartition(":")
+    srv = listen(host or "127.0.0.1", int(port))
+    print(f"bridge: listening on {host}:{port}", file=sys.stderr)
+    session = 0
+    try:
+        while True:
+            conn, peer = srv.accept()
+            bridge = Bridge(options(a))
+            print(f"bridge: session {session} from {peer[0]}:{peer[1]}", file=sys.stderr)
+            with conn:
+                serve_connection(conn, bridge)
+            out = a.out if not a.keep_listening else a.out / f"session-{session}"
+            summary = bridge.write_outputs(out)
+            print(json.dumps(summary, indent=2))
+            session += 1
+            if not a.keep_listening:
+                return 0
+    finally:
+        srv.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
