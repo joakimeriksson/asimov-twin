@@ -165,6 +165,9 @@ Result (2026-12-06):
 - The gantry released at 2.76 s. After that the robot stood for 11.5 s, pelvis height 0.610-0.616 m.
 - `scripts/check-standstill-repeat.sh` runs it twice. The lock-step sessions and the physics traces are byte-identical: every CAN frame at the same nanosecond.
   - That needs reproducible inputs. `controller/mkcpio.py` writes the controller's archive with fixed inodes and times, and the board's console gets no keyboard.
+- To see it, `scripts/view-standstill.py` replays the trace on the model.
+  - Interactive viewer: `uv run --project bridge mjpython scripts/view-standstill.py` (macOS needs `mjpython`).
+  - Video: `uv run --project bridge python scripts/view-standstill.py --video out/standstill/standstill.mp4`.
 - A run takes about 95 s of wall time on an M-series Mac, about 6.6 times slower than real time, with 1 ms lock-step exchanges.
 
 Not yet:
