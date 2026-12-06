@@ -1,0 +1,42 @@
+"""--period-us (a lock-step period shorter than the 1 ms physics step) and --motor-offsets
+(a robot's calibration: the motor's zero is not the joint's zero)."""
+
+from bridge import encos
+from bridge.cosim import Bridge, Options
+
+from .fake_emu import HELLO
+
+US = 1_000
+
+
+def test_period_is_announced_and_physics_stays_at_1_khz():
+    b = Bridge(Options(period_ns=100 * US))
+    assert b.handle(HELLO)["period_ns"] == 100 * US
+    for k in range(1, 26):  # 2.5 ms in 100 us steps
+        b.handle({"op": "step", "t": k * 100 * US})
+    assert b.sim.t_ns == 2_000 * US  # two whole physics steps; the third is not due yet
+    assert b.sim.steps == 2
+
+
+def test_reply_within_a_short_period():
+    # With a 100 us period a reply 200 us after its command arrives in the step that holds
+    # t_cmd + latency, not a whole millisecond later.
+    b = Bridge(Options(period_ns=100 * US, latency_ns=200 * US))
+    b.handle(HELLO)
+    m = b.sim.motors[0]
+    data = encos.encode_mit(encos.MitCommand(0.0, 0.0, 0.0, 0.0, 0.0), m.ranges).hex()
+    first = {"t": 50 * US, "bus": m.spec.bus, "id": m.spec.can_id, "data": data}
+    replies = []
+    for k in range(1, 6):
+        done = b.handle({"op": "step", "t": k * 100 * US, "out": [first] if k == 1 else []})
+        replies += [(k, f["t"]) for f in done["in"]]
+    assert replies and replies[0][1] <= 300 * US
+
+
+def test_motor_offsets_shift_the_reported_position():
+    m0 = Bridge(Options()).sim.motors[0]
+    plain = Bridge(Options())
+    off = Bridge(Options(motor_offsets=((m0.spec.can_id, 0.5),)))
+    q_plain = plain.sim.feedback(plain.sim.motors[0]).position
+    q_off = off.sim.feedback(off.sim.motors[0]).position
+    assert abs((q_plain - q_off) - 0.5) < 1e-9  # joint = motor + offset

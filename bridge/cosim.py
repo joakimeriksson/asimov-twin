@@ -69,6 +69,8 @@ class Options:
     heartbeat_ns: int = encos.HEARTBEAT_TIMEOUT_NS
     trace_every: int = 10  # trace row every N physics steps (N ms)
     pushes: tuple[Push, ...] = ()  # force on the pelvis, world frame
+    period_ns: int = PERIOD_NS  # lock-step exchange period; physics stays at 1 kHz (TIMESTEP)
+    motor_offsets: tuple[tuple[int, float], ...] = ()  # (CAN id, rad): joint = motor + offset
 
 
 @dataclass
@@ -89,6 +91,10 @@ class Bridge:
     def __init__(self, opts: Options | None = None, sim: Sim | None = None):
         self.opts = opts or Options()
         self.sim = sim or Sim(heartbeat_ns=self.opts.heartbeat_ns, trace_every=self.opts.trace_every, pushes=self.opts.pushes)
+        for can_id, off in self.opts.motor_offsets:
+            for m in self.sim.motors:
+                if m.spec.can_id == can_id:
+                    self.sim.zero[m.index] = off  # the motor reads joint - offset (joint = motor + offset)
         self.rng = random.Random(self.opts.seed)
         self.hello: dict | None = None
         self.t = 0  # the emulator's virtual time at the last step boundary
@@ -104,7 +110,7 @@ class Bridge:
             self.hello = msg
             self.t = int(msg.get("t", 0))
             self.sim.t_ns = self.t
-            return {"v": 1, "op": "hello", "period_ns": PERIOD_NS}
+            return {"v": 1, "op": "hello", "period_ns": self.opts.period_ns}
         if op == "step":
             t1 = int(msg["t"])
             done = {"op": "done", "t": t1, "in": self.step(t1, msg.get("out") or [])}

@@ -33,6 +33,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--push-ms", type=float, default=60.0, metavar="MS", help="push duration (default %(default)s ms)")
     p.add_argument("--push-dir", choices=list(PUSH_DIRS), default="x", help="push direction, world axes (default %(default)s)")
     p.add_argument("--keep-listening", action="store_true", help="after a session ends, wait for the next connection")
+    p.add_argument("--period-us", type=float, default=1000.0,
+                   help="lock-step exchange period (default 1000 µs). Shorter lets a reply reach the board within "
+                        "a command's poll slot; physics still steps every 1 ms")
+    p.add_argument("--motor-offsets", type=Path, default=None,
+                   help="JSON {\"<CAN id>\": rad}: joint = motor reading + offset (each motor reports its joint angle minus this) "
+                        "(a robot's calibration: motor zero != joint zero)")
     p.add_argument("--viewer", action="store_true", help="show the robot live in MuJoCo's viewer (macOS: run under mjpython)")
     p.add_argument("--print-map", action="store_true", help="print the bus/CAN ID/joint table and exit")
     args, rest = [], list(sys.argv[1:] if argv is None else argv)
@@ -52,6 +58,9 @@ def options(a: argparse.Namespace) -> Options:
         release_delay_ns=int(round(a.release_delay_ms * 1e6)),
         heartbeat_ns=0 if a.no_heartbeat else Options.heartbeat_ns,
         trace_every=a.trace_every,
+        period_ns=int(round(a.period_us * 1000)),
+        motor_offsets=tuple(sorted((int(k, 0), float(v)) for k, v in json.load(open(a.motor_offsets)).items()))
+        if a.motor_offsets else (),
         pushes=tuple(
             Push(int(round(t * 1e9)), a.push_force, int(round(a.push_ms * 1e6)), a.push_dir) for t in a.push_at
         ),
