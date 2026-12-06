@@ -46,7 +46,8 @@ def test_replies_are_stamped_at_command_plus_latency_inside_the_step():
     out, wake = w.on_step(MS, 2 * MS, mit_frames(MS))
     frames = [e for e in out if e["type"] == "frame"]
     # six replies on a leg's bus, 111 us apart from 1.5 ms: the last ones are due after T and wait
-    assert len(frames) + len(w.queue) == len(MOTORS) and w.queue and wake == 3 * MS
+    assert len(frames) + len(w.queue) == len(MOTORS) and w.queue
+    assert wake == min(f["t"] for f in w.queue) < 3 * MS  # woken for the queued replies, not the tick
     assert all(MS <= e["t"] <= 2 * MS for e in out)
     # the first reply on each bus at command + 0.5 ms, the rest serialised at the bit rate
     first = {}
@@ -112,7 +113,7 @@ def test_cli_against_a_kernel_on_a_socket(tmp_path):
     for k in range(100):
         inputs = mit_frames(k * MS) if k % 5 == 0 else []
         done = call({"type": "step", "t": (k + 1) * MS, "in": inputs})
-        assert done["t"] == (k + 1) * MS and done["wake"] == (k + 2) * MS
+        assert done["t"] == (k + 1) * MS and (k + 1) * MS < done["wake"] <= (k + 2) * MS
         replies += sum(e["type"] == "frame" for e in done["out"])
     f.write(json.dumps({"type": "stop", "t": 100 * MS, "reason": "completed"}) + "\n")
     f.flush()
@@ -140,3 +141,14 @@ def test_a_steps_events_are_in_time_order_when_rounds_are_split():
     out, _ = w.on_step(MS + 400_000, 3 * MS, [])
     ts = [e["t"] for e in out]
     assert len([e for e in out if e["type"] == "frame"]) > len(MOTORS) and ts == sorted(ts)
+
+
+def test_wakes_when_a_queued_reply_is_due():
+    # replies due between physics ticks: the world asks to be stepped at the first one's time,
+    # not at the next tick, so a controller polling one motor at a time gets its reply in time
+    w = quiet()
+    w.on_hello({"t": 0})
+    _, wake = w.on_step(0, 200_000, mit_frames(0))
+    assert w.queue and wake == min(int(f["t"]) for f in w.queue) < 200_000 + MS
+    _, wake = w.on_step(wake, 2 * MS, [])
+    assert w.queue == [] and wake == 3 * MS  # nothing queued: the next physics tick

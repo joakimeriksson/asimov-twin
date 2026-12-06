@@ -19,7 +19,7 @@ delivers them at or after T_prev), physics runs to T at 1 kHz, every addressed m
 stamped at its command's t + latency (0.5 ms; `--latency-us`, seeded `--jitter-us`), never
 before that motor's previous reply, serialised per bus at the bit rate, and sent in the step
 whose interval holds that time (a reply due after T waits for a later step). One `imu` and one
-`pose` sample at T go out every step. `wake` is always T + 1 ms (the physics rate).
+`pose` sample at T go out every step. `wake` is T + 1 ms (the physics rate), or the time of the next queued motor reply if sooner.
 
 All of that is `bridge.cosim.Bridge`'s logic (ENCOS decoding, the motor map, the gantry release,
 pushes, the trace and summary); this module only maps it onto v1. At `stop` it writes the
@@ -163,7 +163,13 @@ class World:
         out.append({"type": "signal", "t": t, "name": "imu", "value": [*gyro, *accel, IMU_TEMP_C]})
         pose = [round(float(x), 6) for x in b.sim.data.qpos[:7]]
         out.append({"type": "signal", "t": t, "name": "pose", "value": pose})
-        return out, t + PHYSICS_NS
+        # wake at the next physics tick, or sooner when a queued motor reply is due: a reply
+        # due between two ticks would otherwise wait up to 1 ms, longer than the poll slot of a
+        # controller that waits for each motor's reply before polling the next
+        wake = t + PHYSICS_NS
+        if self.queue:
+            wake = min(wake, max(t + 1, min(int(f["t"]) for f in self.queue)))
+        return out, wake
 
     def on_stop(self, t: int, reason: str) -> None:
         summary = self.bridge.summary()
