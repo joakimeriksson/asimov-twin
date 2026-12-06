@@ -127,3 +127,16 @@ def test_cli_against_a_kernel_on_a_socket(tmp_path):
 def test_node_module_is_found_or_named():
     with pytest.raises(SystemExit, match="no node.py"):
         load_node_module("/nonexistent")
+
+
+def test_a_steps_events_are_in_time_order_when_rounds_are_split():
+    # another node's wake splits the kernel's rounds: replies queued in one step come due in a
+    # later one together with the next step's, and must still go out in time order
+    w = quiet()
+    w.on_hello({"t": 0})
+    w.on_step(0, MS, [])
+    w.on_step(MS, MS + 300_000, mit_frames(MS))
+    w.on_step(MS + 300_000, MS + 400_000, mit_frames(MS + 300_000))
+    out, _ = w.on_step(MS + 400_000, 3 * MS, [])
+    ts = [e["t"] for e in out]
+    assert len([e for e in out if e["type"] == "frame"]) > len(MOTORS) and ts == sorted(ts)

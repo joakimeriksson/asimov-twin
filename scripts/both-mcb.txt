@@ -1,0 +1,18 @@
+# The motion control board's boot script for the two-board run (scripts/run-both-lockstep.sh,
+# phase 8e): scripts/standstill.txt with the robot's internal Ethernet around it. eth0 (the
+# CM5's GMAC, sbc-emu --net lockstep: the kernel's point-to-point link to the head) comes up as
+# 10.0.0.2/24 and a TCP listener (BusyBox nc on port 5000) waits in the background for the head:
+# it answers CM5_ACK and keeps what the head sent in /tmp/nc.got. Nothing of it prints while the
+# controller runs; after STANDSTILL_DONE the script prints what arrived (NC_GOT_...) and the
+# interface's counters, then powers off. (@IMU@: imu or noimu, filled in by the runner.)
+wait-serial cm5#
+serial modprobe dwmac-generic; ip link set eth0 up; ip addr add 10.0.0.2/24 dev eth0; (echo CM5_ACK | nc -l -p 5000 > /tmp/nc.got 2>&1; echo $? > /tmp/nc.rc) < /dev/null > /dev/null 2>&1 & printf 'NET_%s\n' UP\r
+wait-serial NET_UP
+serial modprobe gpio-rockchip; modprobe spi-rockchip; modprobe mcp251xfd; modprobe can-raw; modprobe i2c-rk3x; modprobe i2c-dev; for d in spi0.0 spi0.1 spi1.1 spi4.0 spi4.1; do i=$(ls /sys/bus/spi/devices/$d/net); ip link set $i type can bitrate 1000000 sample-point 0.875 restart-ms 1 && ip link set $i txqueuelen 64 up; done; sleep 1; printf 'BUSES_%s' $(ip -br link | grep -c '^can.* UP '); echo\r
+wait-serial BUSES_5
+# (a controller that fails still ends the run: STANDSTILL_DONE without the counts fails the check)
+serial standstill /etc/standstill.txt 12 @IMU@ || printf 'STANDSTILL_%s failed' DONE; echo\r
+wait-serial STANDSTILL_DONE
+serial printf 'NC_GOT_%s_rc%s\n' "$(cat /tmp/nc.got 2>/dev/null)" "$(cat /tmp/nc.rc 2>/dev/null)"; printf 'ETH0_%s rx=%s tx=%s\n' STATS $(cat /sys/class/net/eth0/statistics/rx_packets /sys/class/net/eth0/statistics/tx_packets)\r
+wait-serial ETH0_STATS
+serial poweroff -f\r

@@ -230,3 +230,30 @@ Result (2026-12-06):
 - The board alone replays both its own recording and the kernel's session (`run/session.ndjson#mcb`) with "replay identical".
 - `conformance/check.py run-dir` passes on both runs (warnings only: `frame`, `signal` and `script` are not yet core event types). A CAN `frame` event carries its arbitration ID as `can_id`; on the protocol stream `id` is a request's id.
 - `out/lockstep-vector/` keeps such a run (`run/`, `run2/`, the bridge's outputs) for agent-sim-protocol's `conformance/vectors/asimov/`.
+
+## Both boards in one run (phase 8e)
+
+```sh
+SBC_EMU=../sbc-emu-rk3588-spi-gpio scripts/run-both-lockstep.sh     # REPEAT=1: twice, events.ndjson compared; VECTOR=1: 4 s, --no-session
+```
+
+The robot's two computers on one virtual clock and one Ethernet link, with the MuJoCo world as the third node, under agent-sim-protocol's lock-step kernel (`scripts/asimov-both.yaml`). The kernel, not the bridge, is the clock master (the plan's first idea); it also carries the Ethernet frames.
+
+- The head: `sbc-emu run --board asimov-head --net lockstep ... --lockstep tcp:...` (the emulated Pi 5, fixture `cache/pi5` of the sbc-emu checkout, built by its `scripts/pi5-fixture.sh` if missing). The motion control board: `--board asimov-mcb --net lockstep`, as in the stand-still above. `--net lockstep` (sbc-emu branch `claude/lockstep-eth`, `docs/lockstep.md` "Ethernet") makes each board's NIC the port `eth0` (kind `eth`): whole L2 frames without FCS, stamped when the MAC sent them, delivered to the MAC at their arrival time.
+- The wire: `[mcb.eth0, head.eth0, {rate_bps: 1e9, overhead_bytes: 20, delay_us: 0}]`, 1 GbE point to point; the CAN wires and the IMU as in `asimov-standstill.yaml`.
+- The private /24 as on the robot: the CM5 is 10.0.0.2, the head 10.0.0.1, static (`ip addr add`; nothing on the link answers DHCP).
+- `scripts/both-mcb.txt`: the CM5 brings eth0 up and starts a TCP listener in the background (BusyBox `nc -l -p 5000`, it answers `CM5_ACK`) before the CAN buses and the stand-still controller, as `standstill.txt`; it prints what the listener got only after `STANDSTILL_DONE`, so nothing is written to the console while the controller runs.
+- `scripts/both-head.txt`: the head brings eth0 up, pings the CM5 (5 pings, 0.2 s apart), sends `HEAD_HELLO` over TCP to the listener and prints the answer; three seconds later, with the robot standing, it pings again, then powers off.
+- The runner checks the CM5's stand-still criteria (as `run-standstill-lockstep.sh`), every ping answered, `CM5_ACK` at the head and `HEAD_HELLO` at the CM5 (in a `VECTOR=1` run, which ends before the CM5 prints it: the frame carrying it on the wire), and the kernel's verdict.
+
+Output in `out/both-lockstep/` (or `OUT=`): `run/` (the kernel's run directory, both consoles as `log` events, every CAN and Ethernet frame), `console.log` (the CM5), `head-console.log`, the bridge's outputs, and both boards' own recordings `mcb-session.ndjson` and `head-session.ndjson`.
+
+Result (2026-12-06):
+
+- Ping at 1.9-2.7 s, before the gantry lets go (the controller already commanding the motors): 5/5, round trip 1.339/2.024/2.982 ms (min/avg/max; the first includes ARP). With the robot standing (5.8-6.6 s): 5/5, 0.964/1.685/1.893 ms. A round trip is about two kernel slices: an output of one slice is delivered in the next.
+- TCP: connection, `HEAD_HELLO` to the CM5 and `CM5_ACK` back, both ends closing cleanly (nc exit 0 on both), done at 2.75 s. 40 Ethernet frames on the wire in the run (23 from the CM5, 17 from the head, IPv6 neighbour discovery included).
+- The stand-still undisturbed: 60,000 commands, 60,000 replies, 0 missing, 0 errors; 2,400 IMU reads, 0 errors; the gantry released at 3.21 s (0.38 s later than alone: the network line comes first in the boot script), then 11.59 s standing, pelvis height 0.610-0.616 m.
+- Kernel: pass, 31,544 rounds to 20 s, 0 late stamps, 0 undeclared outputs; exchanges: CM5 17,566, head 3,391 (it powers off at 6.6 s and is then stepped only for frames from the CM5), world 20,518. 55-59 s of wall time per run on an M-series Mac, mean 1.7 ms per round.
+- `REPEAT=1`: the two runs' `events.ndjson` (20 MB) and `session.ndjson` (37 MB) are byte-identical; `conformance/check.py run-dir` passes on both (warnings only). The head replays its part of the kernel's session alone (`--lockstep-replay run/session.ndjson#head`) with "replay identical".
+- `VECTOR=1` (4 s, 9,867 rounds, 10 s of wall time): passes, `events.ndjson` identical in both runs; `out/both-vector/run` is the run directory.
+- `bridge/v1node.py` now sends a step's replies in time order: with a third node the kernel splits rounds at the head's wake times, replies queued in several steps came due together, and the world's events went back in time (`check.py` E1). The two-node stand-still's events are unchanged byte for byte.

@@ -155,7 +155,9 @@ class World:
         b = self.bridge
         b.floor = t_prev
         self.queue += b.step(t, frames)
-        out = [to_v1_frame(f) for f in self.queue if f["t"] <= t]
+        # in time order (a node's events never go back in time): the queue holds replies of
+        # several steps, which interleave when the kernel splits rounds (another node's wake)
+        out = sorted((to_v1_frame(f) for f in self.queue if f["t"] <= t), key=lambda e: e["t"])
         self.queue = [f for f in self.queue if f["t"] > t]
         gyro, accel = b.sim.imu()
         out.append({"type": "signal", "t": t, "name": "imu", "value": [*gyro, *accel, IMU_TEMP_C]})

@@ -1,0 +1,38 @@
+# The Asimov 1's two computers in one deterministic run (AS1-PLAN phase 8e), under the lock-step
+# kernel (agent-sim-protocol's tools/cosim/kernel.py, COSIM_PLAN.md "A2 contract"): the head
+# (sbc-emu --board asimov-head, the emulated Raspberry Pi 5), the motion control board
+# (--board asimov-mcb, the CM5) and the MuJoCo world (python -m bridge.v1node), on one clock.
+#
+# As scripts/asimov-standstill.yaml, plus the head: the five motor buses and the BMS bus wired
+# board to world, the world's IMU into the board's LSM6DSV, and the robot's internal Ethernet as
+# one point-to-point wire between the two boards' eth0 (both with --net lockstep), 1 GbE with
+# 20 bytes of preamble, SFD and inter-frame gap per frame, no extra delay.
+#
+# Run it with scripts/run-both-lockstep.sh, which builds $OUT/initramfs.cpio.gz (the CM5
+# fixture plus the controller), $OUT/mcb.txt (scripts/both-mcb.txt: the stand-still with a
+# TCP listener) and $OUT/head.txt (scripts/both-head.txt: ping and a TCP connection), and sets
+# ASIMOV_TWIN, SBC_EMU (an sbc-emu checkout with --net lockstep, built, with cache/radxa-cm5 and
+# cache/pi5), OUT and PUSH in the environment the kernel hands its nodes. The kernel replaces
+# $LOCKSTEP with the address each node connects to; the shells below pass it on as $0.
+name: asimov-both
+slice_us: 1000
+seed: 0
+until_ms: 20000
+nodes:
+  mcb:
+    cmd: [sh, -c, 'exec "$SBC_EMU/target/release/sbc-emu" run --board asimov-mcb --kernel "$SBC_EMU/cache/radxa-cm5/Image" --initrd "$OUT/initramfs.cpio.gz" --net lockstep --script "$OUT/mcb.txt" --lockstep "$0" --lockstep-record "$OUT/mcb-session.ndjson" < /dev/null > "$OUT/console.log" 2>&1', $LOCKSTEP]
+  head:
+    cmd: [sh, -c, 'exec "$SBC_EMU/target/release/sbc-emu" run --board asimov-head --kernel "$SBC_EMU/cache/pi5/Image" --initrd "$SBC_EMU/cache/pi5/initramfs.cpio.gz" --net lockstep --script "$OUT/head.txt" --lockstep "$0" --lockstep-record "$OUT/head-session.ndjson" < /dev/null > "$OUT/head-console.log" 2>&1', $LOCKSTEP]
+  world:
+    # shellcheck disable=SC2086 (PUSH is a list of options)
+    cmd: [sh, -c, 'cd "$ASIMOV_TWIN" && exec uv run --project bridge python -m bridge.v1node --lockstep "$0" --out "$OUT" --trace-every 10 --end-after-silence-ms 100 $PUSH 2> "$OUT/bridge.log"', $LOCKSTEP]
+wires:
+  - [mcb.can_waist_neck, world.can_waist_neck]
+  - [mcb.can_left_leg, world.can_left_leg]
+  - [mcb.can_bms, world.can_bms]
+  - [mcb.can_right_leg, world.can_right_leg]
+  - [mcb.can_left_arm, world.can_left_arm]
+  - [mcb.can_right_arm, world.can_right_arm]
+  - [mcb.eth0, head.eth0, {rate_bps: 1e9, overhead_bytes: 20, delay_us: 0}]
+signals:
+  - [world.imu, mcb.imu]

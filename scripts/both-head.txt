@@ -1,0 +1,19 @@
+# The head computer's boot script for the two-board run (scripts/run-both-lockstep.sh, phase
+# 8e): sbc-emu --board asimov-head --net lockstep, the RP1's Ethernet on the kernel's
+# point-to-point link to the motion control board, as on the robot's private /24. eth0 comes up
+# as 10.0.0.1/24; the head pings the CM5 (10.0.0.2) and opens a TCP connection to the listener
+# the CM5's boot script started (scripts/both-mcb.txt, port 5000): it sends HEAD_HELLO and
+# prints what came back (CM5_ACK). This happens while the CM5's stand-still controller runs
+# (before the gantry lets go); three seconds later, with the robot standing, it pings again.
+# The head then powers off: the kernel no longer steps it.
+wait-serial pi5#
+serial ip link set eth0 up; ip addr add 10.0.0.1/24 dev eth0; ping -c 5 -i 0.2 -W 2 10.0.0.2; printf 'PING_%s_%s\n' RC $?\r
+wait-serial PING_RC_
+serial r=$(echo HEAD_HELLO | nc 10.0.0.2 5000); printf 'TCP_%s_%s_rc%s\n' REPLY "$r" $?\r
+wait-serial TCP_REPLY_
+# again once the robot stands on its own (the gantry lets go at about 3.2 s): a second ping
+serial sleep 3; ping -c 5 -i 0.2 -W 2 10.0.0.2; printf 'PING2_%s_%s\n' RC $?\r
+wait-serial PING2_RC_
+serial printf 'ETH0_%s rx=%s tx=%s\n' STATS $(cat /sys/class/net/eth0/statistics/rx_packets /sys/class/net/eth0/statistics/tx_packets)\r
+wait-serial ETH0_STATS
+serial poweroff -f\r
