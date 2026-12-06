@@ -34,7 +34,8 @@ def test_cli_session_writes_outputs(tmp_path, capsys):
     assert summary["released_ns"] == 200_000_000 and summary["frames_to_emu"] == len(r.replies)
     trace = (tmp_path / "trace.csv").read_text().splitlines()
     assert len(trace) == 1 + 500 // 5 and trace[0].startswith("t_ns,pinned,base_x")
-    assert len(trace[0].split(",")) == 9 + 3 * len(MOTORS)
+    assert len(trace[0].split(",")) == 9 + 3 * len(MOTORS) + 7
+    assert trace[0].endswith(",push_n,imu_gx,imu_gy,imu_gz,imu_ax,imu_ay,imu_az")
     can = (tmp_path / "can.ndjson").read_text().splitlines()
     assert len(can) == 2 * len(r.replies)
 
@@ -44,3 +45,14 @@ def test_print_map(capsys):
     out = capsys.readouterr().out
     assert "| `can_left_leg` | 0x01 | left hip pitch | `left_hip_pitch_joint` | EC-A6416-P2-25 |" in out
     assert out.count("\n") == 2 + 25
+
+
+def test_push_flags():
+    from bridge.__main__ import options, parse_args
+    from bridge.sim import Push
+
+    o = options(parse_args(["--push-at", "1", "2.5", "--push-at", "3", "--push-force", "80", "--push-ms", "40", "--push-dir", "-y"]))
+    assert o.pushes == tuple(Push(t, 80.0, 40_000_000, "-y") for t in (1_000_000_000, 2_500_000_000, 3_000_000_000))
+    o = options(parse_args(["--push-at", "0.5"]))
+    assert o.pushes == (Push(500_000_000, 100.0, 60_000_000, "x"),)
+    assert options(parse_args([])).pushes == ()

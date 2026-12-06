@@ -47,15 +47,28 @@ uv run --project bridge python -m bridge --help
 ```
 
 Each session writes `out/bridge/trace.csv` (every 10 ms by default: base
-position and orientation, then q, qd and torque per joint),
+position and orientation, then q, qd and torque per joint, then `push_n`
+and the IMU sample `imu_gx..imu_gz`, `imu_ax..imu_az`),
 `can.ndjson` (every frame both ways) and `summary.json` (pelvis height
-min/max after release, frame counts, the trace's SHA-256). Same inputs
-give byte-identical outputs.
+min/max after release, `fell`, `pushes`, frame counts, the trace's
+SHA-256). Same inputs give byte-identical outputs.
 
 - **Protocol:** NDJSON over TCP, `hello`/`step`/`done`/`stop`, times in
   ns of the board's virtual time, period 1 ms (AS1-PLAN decision 5; the
   frozen spec is in the docstring of `bridge/cosim.py`, and
   `bridge/tests/test_protocol.py` pins it byte for byte).
+- **IMU (phase 5):** if the emulator's hello has a truthy `imu` field
+  (sbc-emu sends `"imu":"i2c7"` for the LSM6DSV), every `done` gains
+  `"imu":{"t":t1,"gyro":[gx,gy,gz],"accel":[ax,ay,az],"temp":25.0}`,
+  sampled at t1: gyro rad/s from the model's `imu_ang_vel`, accel m/s²
+  from `imu_lin_acc` (specific force: about +9.81 on the up axis at rest),
+  6 decimals. Sent on the gantry too. Without `imu` in the hello nothing
+  changes. Taking samples does not change the trajectory.
+- **Push:** `--push-at SECONDS [SECONDS ..]` (repeatable) `--push-force N`
+  (default 100) `--push-ms MS` (default 60) `--push-dir x|y|-x|-y`
+  (world axes, default x) applies that force to `pelvis_link` through
+  `xfrc_applied` for every physics step starting in the window. `fell` in
+  summary.json: the pelvis went below 0.35 m after release.
 - **Codec:** `bridge/encos.py`, every field cited to ENCOS's debug manual
   V1.16 (MIT command §9.1.1, type 1 reply §10.1, per-model ranges table
   9-1, queries §9.3/§10.5, 0x7FF §7.2/§8.1).
@@ -92,7 +105,10 @@ Assumed, until known:
 - The battery bus (`can_bms`) carries nothing. Only MIT commands,
   parameter queries (codes 1-4, 22-28) and the 0x7FF ID query / set zero
   are answered; other ENCOS modes are counted and ignored.
-- No IMU yet: phase 5's LSM6DSV samples will ride the same link.
+- The IMU's axes are those of the MuJoCo site `imu_in_pelvis` (the pelvis
+  frame); the real chip's mounting rotation is not known. No noise, bias
+  or thermal model; temperature is a constant 25 °C. On the gantry the
+  stiff weld rings: x reads ±0.2 m/s² from sample to sample.
 
 The motors (CAN IDs from Menlo's RPU image; models from the actuator
 table in AS1-PLAN.md):
@@ -172,6 +188,20 @@ Result (2026-12-06):
 
 Not yet:
 
-- The IMU is not modelled (phase 5), so the controller has no balance feedback: the motors' PD holds a crouch.
+- With the IMU (phase 5), the controller reads the LSM6DSV through `/dev/i2c-7` every cycle. It moves the ankle targets against the body's rotation, by 0.05 rad per rad/s of gyro. 0.1 rad per rad/s limit-cycles at about 0.6 rad/s.
+  - Measured in the bridge's physics, with a 100 ms push on the pelvis, this raises the largest push survived:
+
+    | Direction | No IMU | With IMU |
+    |---|---|---|
+    | Forward | 121 N | 150 N |
+    | Backward | 65 N | 84 N |
+    | Sideways | 140 N | 140 N |
+
+  - On the emulated board, a 140 N forward push at 6 s:
+    - with the IMU, the pelvis dipped to 0.602 m and the robot recovered;
+    - without it (`IMU=noimu`), the robot fell.
+
+    Run it with `PUSH="--push-at 6 --push-force 140 --push-ms 100 --push-dir x" OUT=out/push sh scripts/run-standstill.sh`.
+  - Tilt feedback, from the accelerometer's angle, made pushes worse in every form tried, so it is left out. This is damping, not a balance controller.
 - Menlo's own firmware is not run.
 - The ankle A/B mapping is assumed (AS1-PLAN open question 1).

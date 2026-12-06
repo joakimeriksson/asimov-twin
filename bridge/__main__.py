@@ -1,6 +1,7 @@
 """python -m bridge: listen for sbc-emu's lock-step link and play the 25 motors.
 
     uv run --project bridge python -m bridge [--listen 127.0.0.1:7600] [--out out/bridge]
+        [--push-at SECONDS ... --push-force NEWTONS --push-ms MS --push-dir x|y|-x|-y]
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from pathlib import Path
 
 from .cosim import DEFAULT_LATENCY_NS, DEFAULT_RELEASE_DELAY_NS, Bridge, Options, listen, serve_connection
 from .robot import mapping_table
+from .sim import PUSH_DIRS, Push
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -26,9 +28,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--release-delay-ms", type=float, default=DEFAULT_RELEASE_DELAY_NS / 1e6, help="release this long after every leg motor got an enabled command (default %(default)s)")
     p.add_argument("--no-heartbeat", action="store_true", help="motors keep their last command forever (ENCOS: 500 ms timeout)")
     p.add_argument("--trace-every", type=int, default=10, help="trace row every N ms of virtual time (default %(default)s)")
+    p.add_argument("--push-at", type=float, action="extend", nargs="+", default=[], metavar="SECONDS", help="push the pelvis at this virtual time (several values or repeated flags: several pushes)")
+    p.add_argument("--push-force", type=float, default=100.0, metavar="NEWTONS", help="push force (default %(default)s N)")
+    p.add_argument("--push-ms", type=float, default=60.0, metavar="MS", help="push duration (default %(default)s ms)")
+    p.add_argument("--push-dir", choices=list(PUSH_DIRS), default="x", help="push direction, world axes (default %(default)s)")
     p.add_argument("--keep-listening", action="store_true", help="after a session ends, wait for the next connection")
     p.add_argument("--print-map", action="store_true", help="print the bus/CAN ID/joint table and exit")
-    return p.parse_args(argv)
+    args, rest = [], list(sys.argv[1:] if argv is None else argv)
+    while rest:  # `--push-dir -x`: argparse would take -x for an option
+        a = rest.pop(0)
+        args.append(f"{a}={rest.pop(0)}" if a == "--push-dir" and rest and rest[0] in PUSH_DIRS else a)
+    return p.parse_args(args)
 
 
 def options(a: argparse.Namespace) -> Options:
@@ -41,6 +51,9 @@ def options(a: argparse.Namespace) -> Options:
         release_delay_ns=int(round(a.release_delay_ms * 1e6)),
         heartbeat_ns=0 if a.no_heartbeat else Options.heartbeat_ns,
         trace_every=a.trace_every,
+        pushes=tuple(
+            Push(int(round(t * 1e9)), a.push_force, int(round(a.push_ms * 1e6)), a.push_dir) for t in a.push_at
+        ),
     )
 
 

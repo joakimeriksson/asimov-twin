@@ -5,6 +5,21 @@ Menlo's XML is not edited: the actuators (one torque motor per hinge,
 limited to the joint's `actuatorfrcrange`) are added at load time through
 MjSpec, and the timestep is set to 1 ms to match the lock-step period.
 Joint armature is the model's own; nothing else is added.
+
+IMU: the model's own sensors on site `imu_in_pelvis` (`imu_ang_vel` gyro,
+`imu_lin_acc` accelerometer) stand in for the board's LSM6DSV. The sample
+is taken in the site frame, which is assumed to be the chip's axes (the
+real chip's mounting rotation is not known). The accelerometer reports
+specific force, like a real one: about +9.81 m/s^2 on the up axis at rest.
+mj_step evaluates sensors before it integrates, so its sensordata is one
+step old; `imu()` re-runs mj_forward at the current time (with the torques
+and push the next step will apply) so the sample is at exactly t_ns.
+mj_forward changes no state and not the solver warm start, so the
+trajectory is the same whether or not samples are taken.
+
+Push: `Push` windows apply a world-frame force to `pelvis_link` (at its
+centre of mass, through `xfrc_applied`) on every physics step that starts
+inside [t_ns, t_ns + duration_ns), and nothing outside.
 """
 
 from __future__ import annotations
@@ -30,6 +45,27 @@ MOTOR_TEMP_C = 25.0  # reported coil and MOS temperature (no thermal model)
 
 
 GANTRY = "gantry"  # the weld that holds the pelvis while on the gantry
+PUSH_BODY = "pelvis_link"
+FELL_Z = 0.35  # m; pelvis below this after release counts as a fall
+IMU_TEMP_C = 25.0  # reported IMU temperature (no thermal model)
+PUSH_DIRS = {"x": (1.0, 0.0, 0.0), "-x": (-1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "-y": (0.0, -1.0, 0.0)}
+
+
+@dataclass(frozen=True)
+class Push:
+    """A constant world-frame force on the pelvis for [t_ns, t_ns + duration_ns)."""
+
+    t_ns: int
+    force_n: float
+    duration_ns: int = 60_000_000
+    dir: str = "x"
+
+    def force(self) -> np.ndarray:
+        return self.force_n * np.array(PUSH_DIRS[self.dir])
+
+
+def _r6(x: float) -> float:
+    return round(float(x), 6) + 0.0  # 6 decimals; no -0.0
 
 
 def _lowest_foot_z(model: mujoco.MjModel, data: mujoco.MjData) -> float:
@@ -91,10 +127,17 @@ class TraceStats:
     pelvis_z_min: float = math.inf
     pelvis_z_max: float = -math.inf
     rows: int = 0
+    fell: bool = False  # pelvis below FELL_Z at any step after release
 
 
 class Sim:
-    def __init__(self, xml: Path = MODEL_XML, heartbeat_ns: int = encos.HEARTBEAT_TIMEOUT_NS, trace_every: int = 10):
+    def __init__(
+        self,
+        xml: Path = MODEL_XML,
+        heartbeat_ns: int = encos.HEARTBEAT_TIMEOUT_NS,
+        trace_every: int = 10,
+        pushes: list[Push] | tuple[Push, ...] = (),
+    ):
         self.model = load_model(xml)
         self.data = mujoco.MjData(self.model)
         self.dt_ns = int(round(self.model.opt.timestep * 1e9))
@@ -131,12 +174,27 @@ class Sim:
         mujoco.mj_forward(self.model, self.data)
         self.pinned = True
         self.released_ns: int | None = None
+        # Push disturbances and the IMU sensors.
+        self.pushes = sorted(pushes, key=lambda p: p.t_ns)
+        self.push_body = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, PUSH_BODY)
+        assert self.push_body >= 0, PUSH_BODY
+        self.push_n = 0.0  # force magnitude applied in the last physics step
+        self.imu_gyro = self._sensor("imu_ang_vel")
+        self.imu_accel = self._sensor("imu_lin_acc")
+        self._imu_cache: tuple | None = None
         # Trace
         self.trace_every = trace_every
         self.trace = io.StringIO()
         self.trace_hash = hashlib.sha256()
         self.stats = TraceStats()
         self._trace_header()
+
+    def _sensor(self, name: str) -> slice:
+        sid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SENSOR, name)
+        assert sid >= 0, name
+        adr, dim = int(self.model.sensor_adr[sid]), int(self.model.sensor_dim[sid])
+        assert dim == 3, name
+        return slice(adr, adr + dim)
 
     # -- base / gantry --------------------------------------------------
     def release(self) -> None:
@@ -151,6 +209,7 @@ class Sim:
         mujoco.mj_forward(self.model, d)
         self.pinned = False
         self.released_ns = self.t_ns
+        self._imu_cache = None
 
     # -- motors -----------------------------------------------------------
     def command(self, m: Motor, cmd: encos.MitCommand, t_ns: int) -> None:
@@ -181,16 +240,27 @@ class Sim:
                 self.active[m.index] = False  # [M §3.5]: no command for 500 ms -> the motor stops
 
     # -- stepping ---------------------------------------------------------
-    def step(self) -> None:
-        """One physics step of TIMESTEP: motor torques from the current state, then mj_step."""
+    def _inputs(self) -> tuple[np.ndarray, float]:
+        """Set ctrl (motor torques from the state at t_ns) and xfrc_applied (the
+        push active at t_ns) for a step starting now. Returns (tau, |push|)."""
         self._heartbeat()
         d = self.data
         q = d.qpos[self.qadr] - self.zero
         qd = d.qvel[self.dadr]
         tau = self.kp * (self.p_des - q) + self.kd * (self.v_des - qd) + self.t_ff
-        tau = np.where(self.active, tau, 0.0)
-        self.tau = np.clip(tau, self.tau_lo, self.tau_hi)
-        d.ctrl[:] = self.tau
+        tau = np.clip(np.where(self.active, tau, 0.0), self.tau_lo, self.tau_hi)
+        d.ctrl[:] = tau
+        f = np.zeros(3)
+        for p in self.pushes:
+            if p.t_ns <= self.t_ns < p.t_ns + p.duration_ns:
+                f += p.force()
+        d.xfrc_applied[self.push_body, :3] = f
+        return tau, float(np.linalg.norm(f))
+
+    def step(self) -> None:
+        """One physics step of TIMESTEP: motor torques from the current state, then mj_step."""
+        d = self.data
+        self.tau, self.push_n = self._inputs()
         mujoco.mj_step(self.model, d)
         self.steps += 1
         self.t_ns += self.dt_ns
@@ -198,8 +268,20 @@ class Sim:
         if not self.pinned:
             self.stats.pelvis_z_min = min(self.stats.pelvis_z_min, z)
             self.stats.pelvis_z_max = max(self.stats.pelvis_z_max, z)
+            self.stats.fell = self.stats.fell or z < FELL_Z
         if self.steps % self.trace_every == 0:
             self._trace_row()
+
+    def imu(self) -> tuple[list[float], list[float]]:
+        """(gyro rad/s, accel m/s^2) at t_ns in the imu_in_pelvis site frame, 6 decimals."""
+        key = (self.steps, self.pinned)
+        if self._imu_cache is None or self._imu_cache[0] != key:
+            self._inputs()  # what the next step will apply; it recomputes the same
+            mujoco.mj_forward(self.model, self.data)
+            sd = self.data.sensordata
+            sample = ([_r6(x) for x in sd[self.imu_gyro]], [_r6(x) for x in sd[self.imu_accel]])
+            self._imu_cache = (key, sample)
+        return self._imu_cache[1]
 
     def advance_to(self, t_ns: int) -> None:
         while self.t_ns + self.dt_ns <= t_ns:
@@ -211,6 +293,7 @@ class Sim:
         for m in MOTORS:
             j = m.joint.removesuffix("_joint")
             cols += [f"{j}.q", f"{j}.qd", f"{j}.tau"]
+        cols += ["push_n", "imu_gx", "imu_gy", "imu_gz", "imu_ax", "imu_ay", "imu_az"]
         self._emit(",".join(cols))
 
     def _trace_row(self) -> None:
@@ -219,6 +302,8 @@ class Sim:
         vals += [f"{x:.6f}" for x in d.qpos[:7]]
         for i in range(len(self.motors)):
             vals += [f"{d.qpos[self.qadr[i]]:.6f}", f"{d.qvel[self.dadr[i]]:.5f}", f"{self.tau[i]:.4f}"]
+        gyro, accel = self.imu()
+        vals += [f"{self.push_n:.3f}"] + [f"{x:.6f}" for x in gyro + accel]
         self._emit(",".join(vals))
         self.stats.rows += 1
 

@@ -1,13 +1,22 @@
 """The lock-step co-simulator: the server side of sbc-emu's NDJSON link.
 
 Protocol (frozen; the emulator connects, the bridge listens):
-  emu -> {"v":1,"op":"hello","node":..,"time_unit":"ns","period_ns":P,"t":t0,"buses":[..]}
+  emu -> {"v":1,"op":"hello","node":..,"time_unit":"ns","period_ns":P,"t":t0,"buses":[..][,"imu":"i2c7"]}
   cosim -> {"v":1,"op":"hello","period_ns":1000000}
   emu -> {"op":"step","t":t1,"out":[frame..]}     frames sent in (t0, t1]
-  cosim -> {"op":"done","t":t1,"in":[frame..]}    each in-frame t >= t1
+  cosim -> {"op":"done","t":t1,"in":[frame..][,"imu":sample]}    each in-frame t >= t1
   emu -> {"op":"stop","t":..}
 Frame: {"bus":..,"t":ns,"id":n,"ext":b,"rtr":b,"fd":b,"brs":b,"data":"lowercase hex"}.
 Unknown fields are ignored; missing booleans are false.
+
+IMU (phase 5, the board's LSM6DSV on I2C7): only if the emulator's hello has
+a truthy "imu" field, every done carries
+  "imu":{"t":t1,"gyro":[gx,gy,gz],"accel":[ax,ay,az],"temp":25.0}
+sampled at t1: gyro in rad/s, accel in m/s^2 as specific force (at rest
+about +9.81 on the up axis), rounded to 6 decimals, in the axes of the
+MuJoCo site `imu_in_pelvis` (assumed to be the chip's; its real mounting
+rotation is unknown). Also sent while on the gantry (readings ~ gravity).
+Without "imu" in the hello, done is exactly as before.
 
 Each step: the commands in `out` are applied (in time order), physics runs
 to t1, and every motor that was addressed answers with its state at t1.
@@ -26,7 +35,7 @@ from pathlib import Path
 
 from . import encos
 from .robot import BUS_BITRATE, MOTOR_BUSES
-from .sim import Motor, Sim
+from .sim import IMU_TEMP_C, Motor, Push, Sim
 
 PERIOD_NS = 1_000_000
 DEFAULT_LATENCY_NS = 500_000
@@ -59,6 +68,7 @@ class Options:
     release_delay_ns: int = DEFAULT_RELEASE_DELAY_NS  # after every leg motor is enabled
     heartbeat_ns: int = encos.HEARTBEAT_TIMEOUT_NS
     trace_every: int = 10  # trace row every N physics steps (N ms)
+    pushes: tuple[Push, ...] = ()  # force on the pelvis, world frame
 
 
 @dataclass
@@ -78,7 +88,7 @@ class Bridge:
 
     def __init__(self, opts: Options | None = None, sim: Sim | None = None):
         self.opts = opts or Options()
-        self.sim = sim or Sim(heartbeat_ns=self.opts.heartbeat_ns, trace_every=self.opts.trace_every)
+        self.sim = sim or Sim(heartbeat_ns=self.opts.heartbeat_ns, trace_every=self.opts.trace_every, pushes=self.opts.pushes)
         self.rng = random.Random(self.opts.seed)
         self.hello: dict | None = None
         self.t = 0  # the emulator's virtual time at the last step boundary
@@ -97,7 +107,11 @@ class Bridge:
             return {"v": 1, "op": "hello", "period_ns": PERIOD_NS}
         if op == "step":
             t1 = int(msg["t"])
-            return {"op": "done", "t": t1, "in": self.step(t1, msg.get("out") or [])}
+            done = {"op": "done", "t": t1, "in": self.step(t1, msg.get("out") or [])}
+            if self.hello and self.hello.get("imu"):
+                gyro, accel = self.sim.imu()
+                done["imu"] = {"t": t1, "gyro": gyro, "accel": accel, "temp": IMU_TEMP_C}
+            return done
         if op == "stop":
             self.stopped = True
             return None
@@ -221,7 +235,10 @@ class Bridge:
             "released_ns": s.released_ns,
             "pelvis_z_min": None if s.released_ns is None else round(st.pelvis_z_min, 6),
             "pelvis_z_max": None if s.released_ns is None else round(st.pelvis_z_max, 6),
+            "pelvis_z_min_after_release": None if s.released_ns is None else round(st.pelvis_z_min, 6),
             "pelvis_z_end": round(float(s.data.qpos[2]), 6),
+            "fell": st.fell,
+            "pushes": [{"t_ns": p.t_ns, "force_n": p.force_n, "dir": p.dir, "duration_ns": p.duration_ns} for p in s.pushes],
             "trace_rows": st.rows,
             "trace_sha256": s.trace_hash.hexdigest(),
             "lockstep_steps": self.n.steps,

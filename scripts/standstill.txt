@@ -1,9 +1,10 @@
 # Phase 7's boot script (scripts/run-standstill.sh): the motor buses up by SPI device (never by
-# canN, AS1-PLAN decision 7) at 1 Mbit/s, sample point 0.875, then the stand-still controller.
+# canN, AS1-PLAN decision 7) at 1 Mbit/s, sample point 0.875, I2C7 for the IMU (/dev/i2c-7), then
+# the stand-still controller (@IMU@: imu or noimu, filled in by the runner).
 wait-serial cm5#
-serial modprobe gpio-rockchip; modprobe spi-rockchip; modprobe mcp251xfd; modprobe can-raw; for d in spi0.0 spi0.1 spi1.1 spi4.0 spi4.1; do i=$(ls /sys/bus/spi/devices/$d/net); ip link set $i type can bitrate 1000000 sample-point 0.875 restart-ms 1 && ip link set $i txqueuelen 64 up; done; sleep 1; printf 'BUSES_%s' $(ip -br link | grep -c '^can.* UP '); echo\r
+serial modprobe gpio-rockchip; modprobe spi-rockchip; modprobe mcp251xfd; modprobe can-raw; modprobe i2c-rk3x; modprobe i2c-dev; for d in spi0.0 spi0.1 spi1.1 spi4.0 spi4.1; do i=$(ls /sys/bus/spi/devices/$d/net); ip link set $i type can bitrate 1000000 sample-point 0.875 restart-ms 1 && ip link set $i txqueuelen 64 up; done; sleep 1; printf 'BUSES_%s' $(ip -br link | grep -c '^can.* UP '); echo\r
 wait-serial BUSES_5
 # (a controller that fails still ends the run: STANDSTILL_DONE without the counts fails the check)
-serial standstill /etc/standstill.txt 12 || printf 'STANDSTILL_%s failed' DONE; echo\r
+serial standstill /etc/standstill.txt 12 @IMU@ || printf 'STANDSTILL_%s failed' DONE; echo\r
 wait-serial STANDSTILL_DONE
 serial poweroff -f\r

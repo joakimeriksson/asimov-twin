@@ -88,6 +88,7 @@ class RunResult:
     replies: list[tuple[int, int, dict]] = field(default_factory=list)  # (t1 of the step, motor index, frame)
     commands: int = 0
     last_feedback: dict[str, encos.Feedback] = field(default_factory=dict)
+    imu: list[dict] = field(default_factory=list)  # every done's "imu", when asked for
 
 
 def run_standing(
@@ -96,12 +97,14 @@ def run_standing(
     control_s: float = 2.5,
     control_every_ms: int = 5,
     port: int | None = None,
+    imu: bool = False,
 ) -> RunResult:
     """Boot quietly, then hold the standing pose at 200 Hz on all 25 motors.
-    With `port`, talk to a bridge already listening there instead of starting one."""
+    With `port`, talk to a bridge already listening there instead of starting one.
+    With `imu`, the hello asks for IMU samples (as sbc-emu's LSM6DSV does)."""
     server = Server(opts) if port is None else None
     c = Client(server.port if server else port)
-    hello = c.call(HELLO)
+    hello = c.call({**HELLO, "imu": "i2c7"} if imu else HELLO)
     period = hello["period_ns"]
     cmds = {m.joint: standing.command(m.joint) for m in MOTORS}
     ranges = {m.joint: encos.MODELS[m.model] for m in MOTORS}
@@ -124,6 +127,9 @@ def run_standing(
                 res.commands += 1
         done = c.call({"op": "step", "t": t1, "out": out})
         assert done["op"] == "done" and done["t"] == t1, done
+        assert ("imu" in done) == imu
+        if imu:
+            res.imu.append(done["imu"])
         for f in done["in"]:
             res.replies.append((t1, index[(f["bus"], f["id"])], f))
             m = MOTORS[index[(f["bus"], f["id"])]]

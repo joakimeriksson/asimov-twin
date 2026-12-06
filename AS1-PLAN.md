@@ -351,8 +351,8 @@ here: AS1-README.md) and a script that reproduces the result.
 | 2 | sbc-emu | Rockchip SPI controller and RK3588 GPIO banks. **Done**: PR [#138](https://github.com/joakimeriksson/sbc-emu/pull/138) (`claude/rk3588-spi-gpio`, 01997a0), stacked on #137; the `SpiDevice` trait (phase 3's "SPI slave trait") came with it. |
 | 3 | sbc-emu | MCP2518FD model, SPI slave trait, `asimov-mcb` board. **Done**: PR [#140](https://github.com/joakimeriksson/sbc-emu/pull/140) (`claude/asimov-mcb`, f389f4a), stacked on #138; frames in by script (`can BUS FRAME`), out to `--can-log`. The IMU stays in phase 5. |
 | 4 | sbc-emu | Host CAN back-end, record/replay, lock-step link. **Done** (lock-step, record, replay): PR [#141](https://github.com/joakimeriksson/sbc-emu/pull/141) (`claude/can-cosim`, 5a6838d, 9794b78); `docs/cosim.md`. The free-running socket/SocketCAN back-end is not done. |
-| 5 | sbc-emu | LSM6DSV model on I2C7 |
-| 6 | asimov-twin | MuJoCo bridge and actuator models. **Done against a fake client** (`bridge/`, `scripts/run-bridge-selftest.sh`, AS1-README "Bridge"); waiting for sbc-emu's lock-step client (phase 4) and the LSM6DSV link (phase 5). |
+| 5 | sbc-emu | LSM6DSV model on I2C7. **Done** (2026-12-06): sbc-emu `claude/asimov-imu` (caba896), PR pending. `/dev/i2c-7` as on the robot, and Linux's `st_lsm6dsx` reads gravity from the model. The bridge sends MuJoCo's IMU samples in lock-step. The controller damps its ankles with the gyro, and with that it survives a 140 N push that makes it fall without. |
+| 6 | asimov-twin | MuJoCo bridge and actuator models. **Done** (`bridge/`, AS1-README "Bridge"): verified with the real emulator in phase 7; sends IMU samples and applies pushes (phase 5). |
 | 7 | asimov-twin | Stand-still demo and regression test. **Done** (2026-12-06): `scripts/run-standstill.sh` passes (60,000 commands, 60,000 replies, 11.5 s standing, pelvis 0.610-0.616 m) and `scripts/check-standstill-repeat.sh` gives byte-identical sessions and traces. Pure joint PD (no IMU yet). |
 | 8a–d | sbc-emu | Raspberry Pi 5, headless |
 | 8e | asimov-twin | Both boards in one run |
