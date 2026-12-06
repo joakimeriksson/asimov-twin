@@ -34,14 +34,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import encos
-from .robot import BUS_BITRATE, MOTOR_BUSES
+from .bms import JbdBms
+from .robot import BUS_BITRATE, BUS_BMS, MOTOR_BUSES
 from .sim import IMU_TEMP_C, Motor, Push, Sim
 
 PERIOD_NS = 1_000_000
 DEFAULT_LATENCY_NS = 500_000
 DEFAULT_RELEASE_DELAY_NS = 500_000_000
 
-BUS_ORDER = {b: i for i, b in enumerate(MOTOR_BUSES)}
+BUS_ORDER = {b: i for i, b in enumerate(MOTOR_BUSES + (BUS_BMS,))}
 
 
 def dumps(obj) -> str:
@@ -70,6 +71,7 @@ class Options:
     trace_every: int = 10  # trace row every N physics steps (N ms)
     pushes: tuple[Push, ...] = ()  # force on the pelvis, world frame
     period_ns: int = PERIOD_NS  # lock-step exchange period; physics stays at 1 kHz (TIMESTEP)
+    bms: bool = False  # answer the battery bus as a JBD-protocol BMS (bridge/bms.py)
     motor_offsets: tuple[tuple[int, float], ...] = ()  # (CAN id, rad): joint = motor + offset
 
 
@@ -81,6 +83,7 @@ class Counters:
     mit: int = 0
     queries: int = 0
     system: int = 0
+    bms: int = 0  # battery queries answered
     ignored: int = 0  # other buses, unknown IDs, ext/rtr/fd, unsupported modes
     unsupported_modes: dict = field(default_factory=dict)
 
@@ -98,7 +101,8 @@ class Bridge:
         self.rng = random.Random(self.opts.seed)
         self.hello: dict | None = None
         self.t = 0  # the emulator's virtual time at the last step boundary
-        self.bus_free = {b: 0 for b in MOTOR_BUSES}
+        self.bus_free = {b: 0 for b in BUS_ORDER}
+        self.bms = JbdBms() if self.opts.bms else None
         self.n = Counters()
         self.stopped = False
         self.canlog: list[str] = []
@@ -140,7 +144,15 @@ class Bridge:
     def _command(self, f: dict, t1: int, pending: list, system_replies: list) -> None:
         bus = f.get("bus")
         t = int(f.get("t", t1))
-        if bus not in BUS_ORDER or f.get("ext") or f.get("rtr") or f.get("fd"):
+        if bus == BUS_BMS and self.bms is not None and f.get("rtr") and not f.get("ext"):
+            data = self.bms.answer(int(f["id"]))
+            if data is None:
+                self.n.ignored += 1
+            else:
+                self.n.bms += 1
+                system_replies.append((t, bus, int(f["id"]), data))
+            return
+        if bus not in BUS_ORDER or bus == BUS_BMS or f.get("ext") or f.get("rtr") or f.get("fd"):
             self.n.ignored += 1
             return
         can_id = int(f["id"])
@@ -253,6 +265,7 @@ class Bridge:
             "mit_commands": self.n.mit,
             "queries": self.n.queries,
             "system_frames": self.n.system,
+            **({"bms_queries": self.n.bms} if self.bms is not None else {}),
             "ignored_frames": self.n.ignored,
             "unsupported_modes": {str(k): v for k, v in sorted(self.n.unsupported_modes.items())},
             "options": {

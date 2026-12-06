@@ -205,3 +205,28 @@ Not yet:
   - Tilt feedback, from the accelerometer's angle, made pushes worse in every form tried, so it is left out. This is damping, not a balance controller.
 - Menlo's own firmware is not run.
 - The ankle A/B mapping is assumed (AS1-PLAN open question 1).
+
+## Stand-still under the lock-step kernel
+
+```sh
+SBC_EMU=../sbc-emu-lockstep scripts/run-standstill-lockstep.sh          # REPEAT=1: twice, sessions compared
+```
+
+The same stand-still, with the clock owned by agent-sim-protocol's lock-step kernel (`tools/cosim/kernel.py`, COSIM_PLAN.md "A2 contract") instead of by the bridge:
+
+- The board is a v1 node: `sbc-emu run --board asimov-mcb ... --lockstep tcp:...` (sbc-emu branch `claude/lockstep`, its `docs/lockstep.md`). It declares its six CAN buses as ports, its console, and an `imu` signal in.
+- The bridge is a v1 world node: `python -m bridge.v1node --lockstep tcp:... --out DIR [the bridge's options]` (`bridge/v1node.py`). It declares the same six ports, and the signals out `imu` `[gx, gy, gz, ax, ay, az, temp]` and `pose` `[x, y, z, qw, qx, qy, qz]`; `wake` is always t + 1 ms. It reuses `bridge.cosim.Bridge` (ENCOS, motor map, gantry, pushes, trace, summary) and imports the kernel's `node.py` from the agent-sim-protocol checkout (`--cosim-tools`, `$AGENT_SIM_COSIM`, or `~/work/agent-sim-protocol/tools/cosim`).
+- `scripts/asimov-standstill.yaml` is the topology: the six buses wired board to world, `world.imu` into `mcb.imu`.
+- Replies are stamped at command time + 0.5 ms and sent in the step that holds that time. Every wire carries one slice of delay (an output of slice k is delivered in slice k+1), so a reply reaches the board 1-2 ms after its command instead of 0.5-1 ms.
+- The world ends its own run 100 ms after the last motor command (`--end-after-silence-ms 100`), as the bridge's run ended when sbc-emu's `--cosim` sent its stop: otherwise the motors time out after the controller exits and the robot falls while the kernel runs to `until_ms`.
+
+Output in `out/standstill-lockstep/` (or `OUT=`): `run/` (the kernel's run directory: `events.ndjson` with the console as `log` events and every CAN frame, `session.ndjson`, `result.json`; `conformance/check.py run-dir` passes), `console.log`, the bridge's `summary.json`, `trace.csv`, `can.ndjson`, and `mcb-session.ndjson` (the board's own recording; `sbc-emu ... --lockstep-replay` plays it back without the kernel or the world).
+
+Result (2026-12-06):
+
+- 60,000 commands, 60,000 replies, 0 missing, 0 errors; 2,400 IMU reads, 0 errors. The gantry released at 2.83 s; the robot then stood 11.59 s, pelvis height 0.610-0.616 m. Kernel verdict pass, 0 late stamps.
+- 28,654 kernel rounds to 20 s (the board's guest powers off at 14.4 s; after that only the world is stepped, and does nothing). Exchanges: board 16,720, world 20,493 (the board's `wake` splits some rounds below 1 ms). 84 s of wall time, mean 2.9 ms per round.
+- `REPEAT=1`: the second run's `session.ndjson` (35 MB) is byte-identical to the first's (`--compare`), and so are the bridge's summary and `trace_sha256`.
+- The board alone replays both its own recording and the kernel's session (`run/session.ndjson#mcb`) with "replay identical".
+- `conformance/check.py run-dir` passes on both runs (warnings only: `frame`, `signal` and `script` are not yet core event types). A CAN `frame` event carries its arbitration ID as `can_id`; on the protocol stream `id` is a request's id.
+- `out/lockstep-vector/` keeps such a run (`run/`, `run2/`, the bridge's outputs) for agent-sim-protocol's `conformance/vectors/asimov/`.

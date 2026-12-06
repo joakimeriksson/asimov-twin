@@ -39,6 +39,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--motor-offsets", type=Path, default=None,
                    help="JSON {\"<CAN id>\": rad}: joint = motor reading + offset (each motor reports its joint angle minus this) "
                         "(a robot's calibration: motor zero != joint zero)")
+    p.add_argument("--bms", action="store_true", help="answer the battery bus (can_bms) as a JBD-protocol BMS")
     p.add_argument("--viewer", action="store_true", help="show the robot live in MuJoCo's viewer (macOS: run under mjpython)")
     p.add_argument("--print-map", action="store_true", help="print the bus/CAN ID/joint table and exit")
     args, rest = [], list(sys.argv[1:] if argv is None else argv)
@@ -59,6 +60,7 @@ def options(a: argparse.Namespace) -> Options:
         heartbeat_ns=0 if a.no_heartbeat else Options.heartbeat_ns,
         trace_every=a.trace_every,
         period_ns=int(round(a.period_us * 1000)),
+        bms=a.bms,
         motor_offsets=tuple(sorted((int(k, 0), float(v)) for k, v in json.load(open(a.motor_offsets)).items()))
         if a.motor_offsets else (),
         pushes=tuple(

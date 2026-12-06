@@ -1,0 +1,35 @@
+# The Asimov 1 stands still under the lock-step kernel (agent-sim-protocol's tools/cosim/kernel.py,
+# COSIM_PLAN.md "A2 contract"): the motion control board (sbc-emu --board asimov-mcb --lockstep)
+# and the MuJoCo bridge as a v1 world node (python -m bridge.v1node) on one clock, the five motor
+# buses and the BMS bus wired between them, the world's IMU into the board's LSM6DSV.
+#
+# Run it with scripts/run-standstill-lockstep.sh, which builds $OUT/initramfs.cpio.gz (the CM5
+# fixture plus the controller) and $OUT/standstill.txt (the boot script) and sets, in the
+# environment the kernel hands its nodes: ASIMOV_TWIN (this checkout), SBC_EMU (an sbc-emu
+# checkout with --lockstep, built, with cache/radxa-cm5), OUT (the run's files) and PUSH (bridge
+# options, may be empty). The kernel replaces $LOCKSTEP with the address each node connects to;
+# the shells below pass it on as $0.
+#
+# The board's console goes to $OUT/console.log (and into the run's events as `log`); the
+# bridge's summary, trace and CAN log to $OUT. The world ends its own run 100 ms after the last
+# motor command (the controller is done and the board powers off), so until_ms only has to be
+# long enough: the steps after that cost next to nothing.
+name: asimov-standstill
+slice_us: 1000
+seed: 0
+until_ms: 20000
+nodes:
+  mcb:
+    cmd: [sh, -c, 'exec "$SBC_EMU/target/release/sbc-emu" run --board asimov-mcb --kernel "$SBC_EMU/cache/radxa-cm5/Image" --initrd "$OUT/initramfs.cpio.gz" --net none --script "$OUT/standstill.txt" --lockstep "$0" --lockstep-record "$OUT/mcb-session.ndjson" < /dev/null > "$OUT/console.log" 2>&1', $LOCKSTEP]
+  world:
+    # shellcheck disable=SC2086 (PUSH is a list of options)
+    cmd: [sh, -c, 'cd "$ASIMOV_TWIN" && exec uv run --project bridge python -m bridge.v1node --lockstep "$0" --out "$OUT" --trace-every 10 --end-after-silence-ms 100 $PUSH 2> "$OUT/bridge.log"', $LOCKSTEP]
+wires:
+  - [mcb.can_waist_neck, world.can_waist_neck]
+  - [mcb.can_left_leg, world.can_left_leg]
+  - [mcb.can_bms, world.can_bms]
+  - [mcb.can_right_leg, world.can_right_leg]
+  - [mcb.can_left_arm, world.can_left_arm]
+  - [mcb.can_right_arm, world.can_right_arm]
+signals:
+  - [world.imu, mcb.imu]

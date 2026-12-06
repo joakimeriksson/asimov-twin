@@ -40,3 +40,22 @@ def test_motor_offsets_shift_the_reported_position():
     q_plain = plain.sim.feedback(plain.sim.motors[0]).position
     q_off = off.sim.feedback(off.sim.motors[0]).position
     assert abs((q_plain - q_off) - 0.5) < 1e-9  # joint = motor + offset
+
+
+def test_bms_answers_remote_frames():
+    from bridge.bms import JbdBms, crc16_modbus
+
+    assert crc16_modbus(b"123456789") == 0x4B37  # the CRC-16/Modbus check value
+    b = Bridge(Options(bms=True))
+    b.handle(HELLO)
+    rtr = {"t": 10 * US, "bus": "can_bms", "id": 0x100, "rtr": True, "data": ""}
+    done = b.handle({"op": "step", "t": 1_000 * US, "out": [rtr]})
+    (f,) = [f for f in done["in"] if f["bus"] == "can_bms"]
+    data = bytes.fromhex(f["data"])
+    assert f["id"] == 0x100 and len(data) == 8
+    assert int.from_bytes(data[:2], "big") * 10 == JbdBms().cells * JbdBms().cell_mv
+    assert int.from_bytes(data[6:], "little") == crc16_modbus(data[:6])
+    # without --bms the battery bus stays silent
+    b = Bridge(Options())
+    b.handle(HELLO)
+    assert not b.handle({"op": "step", "t": 1_000 * US, "out": [rtr]})["in"]
