@@ -59,3 +59,21 @@ def test_bms_answers_remote_frames():
     b = Bridge(Options())
     b.handle(HELLO)
     assert not b.handle({"op": "step", "t": 1_000 * US, "out": [rtr]})["in"]
+
+
+def test_linkage_maps_two_motors_onto_two_joints():
+    import numpy as np
+
+    b = Bridge(Options())
+    s = b.sim
+    ma, mb = s.motors[4], s.motors[5]  # left ankle pitch, roll
+    s.set_linkage(ma, mb, 4.0, -2.0)
+    s.data.qpos[ma.qadr], s.data.qpos[mb.qadr] = 0.1, 0.05
+    A, B = s.feedback(ma).position, s.feedback(mb).position
+    assert abs((A - B) / 4.0 - 0.1) < 1e-9 and abs((A + B) / -2.0 - 0.05) < 1e-9
+    # a torque on motor A alone acts on both joints through the transpose
+    s.active[:] = False
+    s.active[ma.index] = True
+    s.t_ff[ma.index] = 1.0
+    s._inputs()
+    assert np.isclose(s.data.ctrl[ma.index], 2.0) and np.isclose(s.data.ctrl[mb.index], -1.0)

@@ -72,6 +72,7 @@ class Options:
     pushes: tuple[Push, ...] = ()  # force on the pelvis, world frame
     period_ns: int = PERIOD_NS  # lock-step exchange period; physics stays at 1 kHz (TIMESTEP)
     bms: bool = False  # answer the battery bus as a JBD-protocol BMS (bridge/bms.py)
+    linkages: tuple[tuple[int, int, float, float], ...] = ()  # (CAN id A, CAN id B, k1, k2): Sim.set_linkage
     motor_offsets: tuple[tuple[int, float], ...] = ()  # (CAN id, rad): joint = motor + offset
 
 
@@ -94,6 +95,9 @@ class Bridge:
     def __init__(self, opts: Options | None = None, sim: Sim | None = None):
         self.opts = opts or Options()
         self.sim = sim or Sim(heartbeat_ns=self.opts.heartbeat_ns, trace_every=self.opts.trace_every, pushes=self.opts.pushes)
+        by_id = {m.spec.can_id: m for m in self.sim.motors}
+        for a, b, k1, k2 in self.opts.linkages:
+            self.sim.set_linkage(by_id[a], by_id[b], k1, k2)
         for can_id, off in self.opts.motor_offsets:
             for m in self.sim.motors:
                 if m.spec.can_id == can_id:

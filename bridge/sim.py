@@ -168,6 +168,10 @@ class Sim:
         self.active = np.zeros(n, dtype=bool)
         self.tau = np.zeros(n)
         self.zero = np.zeros(n)
+        # Motor angles from joint angles: identity, or a linear linkage (set_linkage) where
+        # two motors drive two joints together (a parallel ankle). Motor torques act on the
+        # joints through its transpose.
+        self.T = np.eye(n)
         # The floating base: on the gantry (welded) until released.
         self.gantry = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_EQUALITY, GANTRY)
         self.data.eq_active[self.gantry] = 1
@@ -222,14 +226,27 @@ class Sim:
         if m.enabled_ns is None and (cmd.kp > 0 or cmd.kd > 0 or cmd.t_ff != 0):
             m.enabled_ns = t_ns
 
+    def set_linkage(self, a: Motor, b: Motor, k1: float, k2: float) -> None:
+        """Motors a and b drive joints a and b (say ankle pitch and roll) together:
+        joint_a = (A - B) / k1 and joint_b = (A + B) / k2, so A = (k1*ja + k2*jb) / 2 and
+        B = (k2*jb - k1*ja) / 2 (angles from the motors' zeros)."""
+        i, j = a.index, b.index
+        self.T[[i, j], :] = 0.0
+        self.T[i, i], self.T[i, j] = k1 / 2, k2 / 2
+        self.T[j, i], self.T[j, j] = -k1 / 2, k2 / 2
+
+    def _motor_angles(self) -> tuple[np.ndarray, np.ndarray]:
+        d = self.data
+        return self.T @ d.qpos[self.qadr] - self.zero, self.T @ d.qvel[self.dadr]
+
     def set_zero(self, m: Motor) -> None:
         """ENCOS "set zero" [M §7.2]: the current position becomes 0."""
-        self.zero[m.index] = self.data.qpos[m.qadr]
+        self.zero[m.index] = (self.T @ self.data.qpos[self.qadr])[m.index]
 
     def feedback(self, m: Motor) -> encos.Feedback:
         i = m.index
-        q = float(self.data.qpos[m.qadr] - self.zero[i])
-        qd = float(self.data.qvel[m.dadr])
+        qm, qdm = self._motor_angles()
+        q, qd = float(qm[i]), float(qdm[i])
         cur = float(self.tau[i]) / m.ranges.kt
         return encos.Feedback(q, qd, cur, MOTOR_TEMP_C, MOTOR_TEMP_C, 0)
 
@@ -246,11 +263,10 @@ class Sim:
         push active at t_ns) for a step starting now. Returns (tau, |push|)."""
         self._heartbeat()
         d = self.data
-        q = d.qpos[self.qadr] - self.zero
-        qd = d.qvel[self.dadr]
+        q, qd = self._motor_angles()
         tau = self.kp * (self.p_des - q) + self.kd * (self.v_des - qd) + self.t_ff
-        tau = np.clip(np.where(self.active, tau, 0.0), self.tau_lo, self.tau_hi)
-        d.ctrl[:] = tau
+        tau = np.clip(np.where(self.active, tau, 0.0), self.tau_lo, self.tau_hi)  # each motor's limit
+        d.ctrl[:] = np.clip(self.T.T @ tau, self.tau_lo, self.tau_hi)  # on the joints
         f = np.zeros(3)
         for p in self.pushes:
             if p.t_ns <= self.t_ns < p.t_ns + p.duration_ns:
