@@ -7,6 +7,8 @@
 #   scripts/run-standstill.sh            (SBC_EMU=../sbc-emu by default; PORT=7600)
 #   IMU=noimu scripts/run-standstill.sh  the controller ignores the IMU (default IMU=imu: ankle
 #                                        damping from the LSM6DSV's gyroscope, via /dev/i2c-7)
+#   LIVE=1 scripts/run-standstill.sh    watch it: the board's console in this terminal, the robot
+#                                        in MuJoCo's viewer (a live run is ~7x slower than real time)
 #   PUSH="--push-at 6 --push-force 140 --push-ms 100 --push-dir x" scripts/run-standstill.sh
 #                                        bridge options: push the pelvis; then the run passes if
 #                                        the robot did not fall (OUT=out/DIR to keep runs apart)
@@ -21,6 +23,7 @@ SBC_EMU=${SBC_EMU:-../sbc-emu}
 PORT=${PORT:-7600}
 IMU=${IMU:-imu}
 PUSH=${PUSH:-}
+LIVE=${LIVE:-}
 OUT=${OUT:-out/standstill}
 FIX=$SBC_EMU/cache/radxa-cm5
 mkdir -p "$OUT"
@@ -40,16 +43,25 @@ cat "$FIX/initramfs.cpio.gz" "$OUT/controller.cpio.gz" > "$OUT/initramfs.cpio.gz
 sed "s/@IMU@/$IMU/g" scripts/standstill.txt > "$OUT/standstill.txt"
 
 # shellcheck disable=SC2086 # PUSH is a list of options
-uv run --project bridge python -m bridge --listen "127.0.0.1:$PORT" --out "$OUT" --trace-every 10 $PUSH > "$OUT/bridge.log" 2>&1 &
+if [ -n "$LIVE" ]; then py="mjpython"; view="--viewer"; else py="python"; view=""; fi
+uv run --project bridge $py -m bridge --listen "127.0.0.1:$PORT" --out "$OUT" --trace-every 10 $view $PUSH > "$OUT/bridge.log" 2>&1 &
 bridge=$!
 # the bridge listens once MuJoCo has loaded the model
 i=0
 until grep -q -i listen "$OUT/bridge.log" 2>/dev/null || [ $i -ge 60 ]; do sleep 0.5; i=$((i + 1)); done
 
 status=0
-"$SBC_EMU/target/release/sbc-emu" run --board asimov-mcb --kernel "$FIX/Image" --initrd "$OUT/initramfs.cpio.gz" \
-    --net none --cosim "127.0.0.1:$PORT" --can-record "$OUT/session.ndjson" \
-    --script "$OUT/standstill.txt" --timeout 600 > "$OUT/console.log" 2>&1 < /dev/null || status=$?
+emu() {
+    "$SBC_EMU/target/release/sbc-emu" run --board asimov-mcb --kernel "$FIX/Image" --initrd "$OUT/initramfs.cpio.gz" \
+        --net none --cosim "127.0.0.1:$PORT" --can-record "$OUT/session.ndjson" \
+        --script "$OUT/standstill.txt" --timeout 600 < /dev/null
+}
+if [ -n "$LIVE" ]; then
+    { emu 2>&1 || echo $? > "$OUT/status"; } | tee "$OUT/console.log"
+    status=$(cat "$OUT/status" 2>/dev/null || echo 0); rm -f "$OUT/status"
+else
+    emu > "$OUT/console.log" 2>&1 || status=$?
+fi
 wait $bridge || true
 
 grep -a 'standstill:\|STANDSTILL_DONE' "$OUT/console.log" | tr -d '\r'

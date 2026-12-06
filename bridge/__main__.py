@@ -33,6 +33,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--push-ms", type=float, default=60.0, metavar="MS", help="push duration (default %(default)s ms)")
     p.add_argument("--push-dir", choices=list(PUSH_DIRS), default="x", help="push direction, world axes (default %(default)s)")
     p.add_argument("--keep-listening", action="store_true", help="after a session ends, wait for the next connection")
+    p.add_argument("--viewer", action="store_true", help="show the robot live in MuJoCo's viewer (macOS: run under mjpython)")
     p.add_argument("--print-map", action="store_true", help="print the bus/CAN ID/joint table and exit")
     args, rest = [], list(sys.argv[1:] if argv is None else argv)
     while rest:  # `--push-dir -x`: argparse would take -x for an option
@@ -57,6 +58,23 @@ def options(a: argparse.Namespace) -> Options:
     )
 
 
+def attach_viewer(sim) -> None:
+    """Show the simulation live: MuJoCo's passive viewer, refreshed every 16 physics steps.
+    It only reads the state, so a run with the viewer is the same run as without."""
+    import mujoco.viewer
+
+    v = mujoco.viewer.launch_passive(sim.model, sim.data, show_left_ui=False, show_right_ui=False)
+    v.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
+    v.cam.trackbodyid = mujoco.mj_name2id(sim.model, mujoco.mjtObj.mjOBJ_BODY, "pelvis_link")
+    v.cam.distance, v.cam.azimuth, v.cam.elevation = 2.6, 135.0, -12.0
+
+    def sync() -> None:
+        if sim.steps % 16 == 0 and v.is_running():
+            v.sync()
+
+    sim.on_step = sync
+
+
 def main(argv: list[str] | None = None) -> int:
     a = parse_args(argv)
     if a.print_map:
@@ -70,6 +88,8 @@ def main(argv: list[str] | None = None) -> int:
         while True:
             conn, peer = srv.accept()
             bridge = Bridge(options(a))
+            if a.viewer:
+                attach_viewer(bridge.sim)
             print(f"bridge: session {session} from {peer[0]}:{peer[1]}", file=sys.stderr)
             with conn:
                 serve_connection(conn, bridge)

@@ -179,6 +179,7 @@ class Sim:
         self.push_body = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, PUSH_BODY)
         assert self.push_body >= 0, PUSH_BODY
         self.push_n = 0.0  # force magnitude applied in the last physics step
+        self.on_step = None  # called after every physics step (a live viewer)
         self.imu_gyro = self._sensor("imu_ang_vel")
         self.imu_accel = self._sensor("imu_lin_acc")
         self._imu_cache: tuple | None = None
@@ -264,6 +265,8 @@ class Sim:
         mujoco.mj_step(self.model, d)
         self.steps += 1
         self.t_ns += self.dt_ns
+        if self.on_step is not None:
+            self.on_step()
         z = float(d.qpos[2])
         if not self.pinned:
             self.stats.pelvis_z_min = min(self.stats.pelvis_z_min, z)
