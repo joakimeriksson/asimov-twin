@@ -355,7 +355,7 @@ here: AS1-README.md) and a script that reproduces the result.
 | 6 | asimov-twin | MuJoCo bridge and actuator models. **Done** (`bridge/`, AS1-README "Bridge"): verified with the real emulator in phase 7; sends IMU samples and applies pushes (phase 5). |
 | 7 | asimov-twin | Stand-still demo and regression test. **Done** (2026-12-06): `scripts/run-standstill.sh` passes (60,000 commands, 60,000 replies, 11.5 s standing, pelvis 0.610-0.616 m) and `scripts/check-standstill-repeat.sh` gives byte-identical sessions and traces. Pure joint PD (no IMU yet). |
 | 8a | sbc-emu | `pi5` board. **Done** (2026-12-06): branch `claude/pi5` (ed9834f). Raspberry Pi's stock `kernel_2712.img` (6.18, 16 KiB pages) boots to a shell on 4 A76 cores; 16 KiB granule support added to `arm-a64`. |
-| 8b | sbc-emu | PCIe `pcie2`, MIP0 MSI, the RP1: Ethernet (macb, DHCP and TCP verified), USB (2× DWC3 xHCI), GPIO (54 lines). **Done** (2026-12-06): `claude/pi5-rp1` (5cc77be, stacked on 8a). RP1 I2C/SPI/PWM/UART not yet. |
+| 8b | sbc-emu | PCIe `pcie2`, MIP0 MSI, the RP1: Ethernet (macb, DHCP and TCP verified), USB (2× DWC3 xHCI), GPIO (54 lines). **Done** (2026-12-06): PR [#144](https://github.com/joakimeriksson/sbc-emu/pull/144) (`claude/pi5-rp1`, 5cc77be, stacked on 8a). RP1 I2C/SPI/PWM/UART not yet. |
 | 8c–d | sbc-emu | Wi-Fi; the head's peripherals |
 | 8e | asimov-twin | Both boards in one run |
 | A2 | sbc-emu + agent-sim-protocol | Lock-step as a csim v1 node (`--lockstep`), the bridge as a v1 world node. **Done** (2026-12-06): sbc-emu `claude/lockstep` (42e5348); asimov-twin `scripts/run-standstill-lockstep.sh`; the stand-still passes under the kernel and repeats byte for byte; it is agent-sim-protocol's vector `conformance/vectors/asimov/standstill-lockstep`. |
