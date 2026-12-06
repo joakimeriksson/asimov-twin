@@ -9,6 +9,12 @@
 #       IMU=noimu: the controller ignores the IMU; PUSH="--push-at 6 --push-force 140 ...": bridge
 #       options; OUT=out/DIR (default out/standstill-lockstep)
 #       REPEAT=1: run it twice; the second run's session must equal the first's (kernel --compare)
+#       VECTOR=1: a vector-sized run (default OUT=out/lockstep-vector-small): until_ms 3500 (boot,
+#       the gantry release at about 2.8 s, a few hundred ms standing), the kernel's --no-session,
+#       and the board's inputs (initramfs, controller archive, boot script) as `firmware`, so
+#       result.json carries their sha256. With REPEAT=1 the two runs' events.ndjson must be equal
+#       (cmp). Passes when the kernel passes and the gantry was released; the 10 s criteria are
+#       the full run's.
 #
 # Out: $OUT/run (the kernel's run directory: events.ndjson with the board's console as `log`
 # and every frame, session.ndjson, result.json), $OUT/console.log, $OUT/summary.json,
@@ -24,7 +30,8 @@ KERNEL_REPO=$(cd "${KERNEL_REPO:-../agent-sim-protocol}" && pwd)
 IMU=${IMU:-imu}
 PUSH=${PUSH:-}
 REPEAT=${REPEAT:-}
-OUT=${OUT:-out/standstill-lockstep}
+VECTOR=${VECTOR:-}
+if [ -n "$VECTOR" ]; then OUT=${OUT:-out/lockstep-vector-small}; else OUT=${OUT:-out/standstill-lockstep}; fi
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 FIX=$SBC_EMU/cache/radxa-cm5
@@ -42,25 +49,42 @@ gzip -9 -n -f "$OUT/controller.cpio"
 cat "$FIX/initramfs.cpio.gz" "$OUT/controller.cpio.gz" > "$OUT/initramfs.cpio.gz"
 sed "s/@IMU@/$IMU/g" scripts/standstill.txt > "$OUT/standstill.txt"
 
+TOPO=$ASIMOV_TWIN/scripts/asimov-standstill.yaml
+KOPTS=
+if [ -n "$VECTOR" ]; then
+    # the topology with until_ms 3500 and the board's inputs as firmware (hashed in result.json)
+    TOPO=$OUT/asimov-standstill.yaml
+    sed -e 's/^until_ms: .*/until_ms: 3500/' \
+        -e "s|^  mcb:\$|  mcb:\\
+    firmware: [$OUT/initramfs.cpio.gz, $OUT/controller.cpio.gz, $OUT/standstill.txt]|" \
+        scripts/asimov-standstill.yaml > "$TOPO"
+    KOPTS=--no-session
+fi
 export ASIMOV_TWIN SBC_EMU OUT PUSH
 kernel() { # RUN_DIR [kernel options]
     run=$1; shift
-    (cd "$KERNEL_REPO" && uv run python tools/cosim/kernel.py "$ASIMOV_TWIN/scripts/asimov-standstill.yaml" \
-        --run-dir "$run" --overwrite "$@")
+    # shellcheck disable=SC2086 # KOPTS is a list of options
+    (cd "$KERNEL_REPO" && uv run python tools/cosim/kernel.py "$TOPO" --run-dir "$run" --overwrite $KOPTS "$@")
 }
 status=0
 kernel "$OUT/run" || status=$?
 if [ -n "$REPEAT" ]; then
     mkdir -p "$OUT/first"
     cp "$OUT/summary.json" "$OUT/console.log" "$OUT/first/"
-    cp "$OUT/run/session.ndjson" "$OUT/first/session.ndjson"
-    kernel "$OUT/run2" --compare "$OUT/first/session.ndjson" || status=$?
+    if [ -n "$VECTOR" ]; then
+        kernel "$OUT/run2" || status=$?
+        if cmp "$OUT/run/events.ndjson" "$OUT/run2/events.ndjson"; then echo "events.ndjson identical in both runs"
+        else echo "events.ndjson DIFFERS between the runs"; status=1; fi
+    else
+        cp "$OUT/run/session.ndjson" "$OUT/first/session.ndjson"
+        kernel "$OUT/run2" --compare "$OUT/first/session.ndjson" || status=$?
+    fi
 fi
 
 grep -a 'standstill:\|STANDSTILL_DONE\|lockstep\]' "$OUT/console.log" | tr -d '\r'
-uv run --project bridge python - "$OUT" "$status" "$IMU" <<'PY'
+uv run --project bridge python - "$OUT" "$status" "$IMU" "$VECTOR" <<'PY'
 import json, re, sys
-out, status, imu = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+out, status, imu, vector = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
 s = json.load(open(f"{out}/summary.json"))
 r = json.load(open(f"{out}/run/result.json"))
 done = re.findall(r"STANDSTILL_DONE sent=(\d+) replies=(\d+) missing=(\d+) errors=(\d+) imu_reads=(\d+) imu_errors=(\d+)", open(f"{out}/console.log", errors="replace").read())
@@ -77,6 +101,11 @@ for p in pushes:
 print("fell" if s.get("fell") else "did not fall", "| IMU:", imu, f"({done[-1][4]} reads, {done[-1][5]} errors)" if done else "")
 imu_ok = done and (imu != "imu" or (int(done[-1][4]) > 0 and done[-1][5] == "0"))
 steady = (not s.get("fell")) if pushes else zmax - zmin < 0.02
+if vector:
+    ok = status == 0 and r["verdict"] == "pass" and rel is not None
+    print("firmware:", [(f["path"].rsplit("/", 1)[-1], f["sha256"]) for f in r.get("firmware", [])])
+    print("LOCKSTEP VECTOR PASS" if ok else "LOCKSTEP VECTOR FAIL")
+    sys.exit(0 if ok else 1)
 ok = status == 0 and r["verdict"] == "pass" and done and done[-1][2] == "0" and done[-1][3] == "0" and imu_ok and rel and standing >= 10 and steady
 print("STANDSTILL LOCKSTEP PASS" if ok else "STANDSTILL LOCKSTEP FAIL")
 sys.exit(0 if ok else 1)
