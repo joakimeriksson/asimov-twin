@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Asimov 1 nervous system</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;600;700&display=swap">
+<style>
+/* VOICE work: an engineering replay, exact and calm, for the people building the robot's twin
+   IDEA the service manual's wiring schematic, but live: the harness from computer to every motor, with traffic
+   PICTURE a canvas schematic: CM5, SPI, six CAN controllers, six buses daisy-chained through 25 motors on a body outline
+   COLOUR white sheet, black ink; legs signal orange, arms blue, torso claret; the console is a dark terminal
+   TYPE IBM Plex Sans for words, IBM Plex Mono for frames, registers and numbers on the wire
+   LAYOUT title and transport on top, schematic full width, then the computer's view: console beside the decoded table; stacked on a phone */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1214);--ink:light-dark(#121416,#e9ecee);--mute:light-dark(#5d656c,#9aa3aa);--rule:light-dark(#d9dde0,#2a3136);--body:light-dark(#eef0f2,#1b2126);--panel:light-dark(#f6f7f8,#151a1e);--leg:light-dark(#e85400,#ff7a2e);--arm:light-dark(#1360f0,#5b95ff);--torso:light-dark(#b8125f,#ff5aa5);--bms:light-dark(#9aa1a7,#56606a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0 0 8px;font-weight:700;text-wrap:balance}
+h2{font-size:24px;line-height:1.15;letter-spacing:-.01em;margin:0 0 6px}
+.lede{margin:0;max-width:68ch;color:var(--mute)}
+.mono,code{font-family:"IBM Plex Mono",ui-monospace,monospace}
+.top{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px 32px;align-items:end}
+.figs{display:grid;grid-template-columns:repeat(4,auto);gap:4px 24px}
+.figs div{white-space:nowrap}
+.figs b{display:block;font-size:26px;line-height:1.1;font-variant-numeric:tabular-nums}
+.figs span{font-size:13px;color:var(--mute)}
+.transport{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin-top:18px}
+button{font:inherit;font-size:15px;min-height:44px;padding:0 14px;border:1px solid var(--rule);border-radius:8px;background:var(--bg);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--ink)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--arm);outline-offset:2px}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#play{min-width:96px;font-weight:600}
+.scrub{flex:1 1 320px;position:relative;padding-top:4px}
+input[type=range]{width:100%;height:44px;margin:0;background:transparent;-webkit-appearance:none;appearance:none}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--ink) var(--p,0%),var(--rule) var(--p,0%))}
+input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--ink) var(--p,0%),var(--rule) var(--p,0%))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;border-radius:50%;background:var(--ink);margin-top:-7px;border:3px solid var(--bg)}
+input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:var(--ink);border:3px solid var(--bg)}
+.marks{display:flex;flex-wrap:wrap;gap:6px}
+.marks button{min-height:36px;font-size:13px;padding:0 10px;color:var(--mute)}
+.marks button.on{color:var(--ink);border-color:var(--ink)}
+.phase{font-weight:600}
+.fig{position:relative;height:min(600px,72vw);min-height:460px;margin-top:8px;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%}
+.key{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:13px;color:var(--mute);margin-top:10px}
+.key i{display:inline-block;width:14px;height:4px;border-radius:2px;vertical-align:middle;margin-right:6px}
+.sees{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:28px;margin-top:18px;align-items:start}
+.term{background:#0c0f11;color:#cfd6db;border-radius:10px;padding:12px 14px;height:620px;overflow:auto;font:13px/1.5 "IBM Plex Mono",ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.term .k{color:#7c8992}
+.term .c{color:#ff9a5c}
+.term .s{color:#8fc1ff}
+.cap{font-size:13px;color:var(--mute);margin:6px 0 0}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{font-size:13px;font-weight:600;color:var(--mute);text-align:right;padding:4px 6px;border-bottom:1px solid var(--ink)}
+th:first-child,td:first-child{text-align:left}
+td{padding:3px 6px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;border-bottom:1px solid var(--rule)}
+td:first-child{white-space:normal}
+tr.bus td{padding-top:12px;text-align:left;border-bottom:1px solid var(--rule);white-space:normal}
+tr.bus b{font-size:14px}
+tr.bus .w{display:block;font:13px/1.45 "IBM Plex Mono",monospace;color:var(--mute);overflow-wrap:anywhere}
+tr.m:hover td,tr.m.hl td{background:var(--panel)}
+.tq{display:inline-block;width:64px;height:8px;background:var(--rule);border-radius:4px;vertical-align:middle;margin-right:8px;overflow:hidden}
+.tq i{display:block;height:100%;border-radius:4px}
+.notes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;font-size:15px;color:var(--mute)}
+.notes b{color:var(--ink)}
+#load{font-size:14px;color:var(--mute)}
+@media(max-width:860px){.sees{grid-template-columns:minmax(0,1fr)}.term{height:360px}.top{grid-template-columns:minmax(0,1fr)}.notes{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.figs{grid-template-columns:repeat(2,auto)}.fig{height:860px}table{font-size:13px}th,td{padding:4px 3px}.hide{display:none}.tq{width:36px;margin-right:4px}}
+@media(prefers-reduced-motion:reduce){.term{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header class="band">
+<div class="wrap">
+<div class="top">
+<div>
+<h1>Asimov 1 nervous system</h1>
+<p class="lede">One closed-loop run, replayed. Linux on the emulated motion control board commands 25 motors over six CAN buses, and the MuJoCo model answers as the robot's body. Every pulse below is a real frame from the recording.</p>
+</div>
+<div class="figs" aria-live="off">
+<div><b id="ft" class="mono">0.00 s</b><span>virtual time</span></div>
+<div><b id="fs">0</b><span>commands sent</span></div>
+<div><b id="fr">0</b><span>replies read</span></div>
+<div><b id="fp">–</b><span id="fpl">pelvis height</span></div>
+</div>
+</div>
+<div class="transport">
+<button id="play" aria-pressed="false">Pause</button>
+<div class="scrub"><input id="t" type="range" min="0" max="1000" step="1" value="0" aria-label="Time in the run"></div>
+<div role="group" aria-label="Playback speed" id="speeds"><button data-s="0.25">¼×</button> <button data-s="1" aria-pressed="true">1×</button> <button data-s="4">4×</button></div>
+</div>
+<div class="transport" style="margin-top:6px">
+<div class="marks" id="marks"></div>
+<span class="phase" id="phase">Loading the run…</span>
+<span id="load"></span>
+</div>
+</div>
+</header>
+
+<section class="band" style="padding-top:0">
+<div class="wrap">
+<div class="fig"><canvas id="cv" aria-label="Schematic of the robot's computer, CAN controllers and buses, with frame traffic and motor torque"></canvas></div>
+<div class="key">
+<span><i style="background:var(--leg)"></i>legs, 1 Mbit/s</span>
+<span><i style="background:var(--arm)"></i>arms, 1 Mbit/s</span>
+<span><i style="background:var(--torso)"></i>waist and neck, 1 Mbit/s</span>
+<span><i style="background:var(--bms)"></i>battery, 500 kbit/s, quiet in this run</span>
+<span>Solid dot: command out. Hollow dot: motor reply. A motor fills with its torque.</span>
+</div>
+</div>
+</section>
+
+<section class="band" style="background:var(--panel)">
+<div class="wrap">
+<h2>What the computer sees</h2>
+<p class="lede">The guest's serial console, and each motor as the controller last read it off its bus: the raw frame, then the decoded reply. Time only moves when the physics answers, so this is exactly what the software saw at each nanosecond.</p>
+<div class="sees">
+<div><div class="term" id="term" tabindex="0" aria-label="Linux console"></div><p class="cap">Kernel timestamps are virtual time. Controller lines in orange.</p></div>
+<div style="overflow-x:auto"><table id="tbl"><thead><tr><th>Motor</th><th>ID</th><th>Target</th><th>Position</th><th>Torque, N·m</th><th class="hide">Temp</th></tr></thead><tbody id="tb"></tbody></table>
+<p class="cap">Positions in radians. Temperature is constant: the bridge does not model heating yet.</p></div>
+</div>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap notes">
+<p><b>The computer.</b> A Radxa CM5 (RK3588S, 4 Cortex-A76 and 4 Cortex-A55 cores) emulated in sbc-emu, booting Debian's Linux 6.12. Its SPI0, SPI1 and SPI4 carry two MCP2518FD CAN FD controllers each, run by Linux's own mcp251xfd driver.</p>
+<p><b>The program.</b> Our stand-still controller, a static aarch64 binary: every 5 ms it sends each motor a position command with stiffness and damping, then reads the replies off raw CAN sockets. Menlo's own firmware is not in this run.</p>
+<p><b>Not wired yet.</b> The LSM6DSV IMU on I2C7 (phase 5), so the robot holds a crouch on joint stiffness alone. The battery bus is up but has nothing on it. Two identical runs give byte-identical frames.</p>
+</div>
+</section>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const cv=$('cv'),ctx=cv.getContext('2d');
+const BUSCOL={can_left_leg:'--leg',can_right_leg:'--leg',can_left_arm:'--arm',can_right_arm:'--arm',can_waist_neck:'--torso',can_bms:'--bms'};
+const NICE={can_waist_neck:'waist & neck',can_left_leg:'left leg',can_right_leg:'right leg',can_left_arm:'left arm',can_right_arm:'right arm',can_bms:'battery'};
+const CHIPS=[['spi0.0','can_waist_neck'],['spi0.1','can_left_leg'],['spi1.0','can_bms'],['spi1.1','can_right_leg'],['spi4.0','can_left_arm'],['spi4.1','can_right_arm']];
+// Motor positions on a front view (x: robot's left is +, in body heights; y: 0 head .. 1 feet)
+const LEG=[[.08,.49],[.125,.52],[.11,.585],[.12,.72],[.095,.905],[.145,.915]];
+const ARM=[[.19,.165],[.235,.19],[.26,.25],[.30,.33],[.32,.43]];
+function spot(m){const side=m.name.startsWith('left')?1:-1;
+  if(m.bus.endsWith('leg'))return[side*LEG[(m.id-1)%6][0],LEG[(m.id-1)%6][1]];
+  if(m.bus.endsWith('arm'))return[side*ARM[(m.id-13)%5][0],ARM[(m.id-13)%5][1]];
+  return{23:[0,.44],24:[0,.118],25:[0,.085]}[m.id]}
+let D=null,col={},L=null,t=0,playing=true,speed=1,last=performance.now(),lastWin=-1,parts=[],hits={},chipHit={},rr={},hl=-1,cum=null,mono=0;
+const probe=document.createElement('span');probe.style.display='none';document.body.appendChild(probe);
+function colours(){for(const v of['--bg','--ink','--mute','--rule','--body','--leg','--arm','--torso','--bms','--panel']){probe.style.color=`var(${v})`;col[v]=getComputedStyle(probe).color}}
+function alpha(c,a){const m=c.match(/[\d.]+/g);return m?`rgba(${m[0]},${m[1]},${m[2]},${a})`:c}
+
+function layout(){
+  const W=cv.clientWidth,H=cv.clientHeight,wide=W>=760,P={W,H,wide,chips:{},paths:{}};
+  if(wide){
+    const cw=Math.min(190,W*.17);P.cm5={x:8,y:H*.2,w:cw,h:H*.48};
+    P.imu={x:8,y:H*.76,w:cw,h:H*.14};
+    const chx=cw+Math.max(56,W*.07),chw=Math.min(150,W*.13),chh=Math.min(54,H/8.2),gap=(H-20-6*chh)/5;
+    CHIPS.forEach(([spi,b],i)=>P.chips[b]={x:chx,y:10+i*(chh+gap),w:chw,h:chh,spi});
+    const bh=H*.92;P.body={x:chx+chw+(W-chx-chw)*.58,y:H*.04,h:bh};
+  }else{
+    P.cm5={x:8,y:8,w:W-16,h:74};P.imu=null;
+    const cw=(W-16-16)/3,chh=56;
+    CHIPS.forEach(([spi,b],i)=>P.chips[b]={x:8+(i%3)*(cw+8),y:112+Math.floor(i/3)*(chh+10),w:cw,h:chh,spi});
+    const top=112+2*(chh+10)+34,bh=Math.min(H-top-10,W*1.35);P.body={x:W/2,y:top,h:bh};
+  }
+  const B=P.body,at=([x,y])=>[B.x+x*B.h,B.y+y*B.h];
+  P.spots=D.motors.map(m=>at(spot(m)));
+  const order=['can_waist_neck','can_left_leg','can_right_leg','can_left_arm','can_right_arm'];
+  for(const b of order){
+    const c=P.chips[b],ms=D.motors.map((m,i)=>[m,i]).filter(([m])=>m.bus===b);
+    const first=P.spots[ms[0][1]],pts=[];let k=order.indexOf(b);
+    const off={can_left_leg:14,can_left_arm:-14}[b]||0;
+    if(wide){const sx=c.x+c.w,sy=c.y+c.h/2,tx=sx+18+k*12;pts.push([sx,sy],[tx,sy],[tx,first[1]+off]);if(off)pts.push([first[0],first[1]+off])}
+    else{const sx=c.x+c.w/2,sy=c.y+c.h,ty=B.y-14-k*5;pts.push([sx,sy],[sx,ty],[first[0],ty])}
+    const stops=[];for(const[,i]of ms){pts.push(P.spots[i]);stops.push(i)}
+    const cl=[0];for(let j=1;j<pts.length;j++)cl.push(cl[j-1]+Math.hypot(pts[j][0]-pts[j-1][0],pts[j][1]-pts[j-1][1]));
+    const md={};stops.forEach((i,j)=>md[i]=cl[pts.length-stops.length+j]);
+    P.paths[b]={pts,cl,md,motors:stops};
+  }
+  return P}
+function along(p,d){let j=1;while(j<p.cl.length-1&&p.cl[j]<d)j++;const a=p.pts[j-1],b=p.pts[j],s=(d-p.cl[j-1])/((p.cl[j]-p.cl[j-1])||1);return[a[0]+(b[0]-a[0])*Math.min(1,Math.max(0,s)),a[1]+(b[1]-a[1])*Math.min(1,Math.max(0,s))]}
+
+function box(r,stroke,fill,lw=1.5){ctx.beginPath();ctx.roundRect(r.x,r.y,r.w,r.h,8);ctx.fillStyle=fill;ctx.fill();ctx.lineWidth=lw;ctx.strokeStyle=stroke;ctx.stroke()}
+function text(s,x,y,size,c,weight='400',fam='IBM Plex Sans',align='left'){ctx.font=`${weight} ${size}px "${fam}",sans-serif`;ctx.fillStyle=c;ctx.textAlign=align;ctx.fillText(s,x,y)}
+function fit(s,w,size,fam){ctx.font=`${size}px "${fam}"`;while(s.length>3&&ctx.measureText(s).width>w)s=s.slice(0,-2)+'…';return s}
+
+function draw(now){
+  if(!D)return;const dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;
+  if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)||!L||L.W!==W||L.H!==H){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);L=layout()}
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
+  const k=Math.min(D.frames.length-1,Math.floor(t*1e9/D.step_ns)),F=D.frames[k],B=L.body,u=B.h;
+  // body outline
+  const at=([x,y])=>[B.x+x*u,B.y+y*u];ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle=col['--body'];ctx.fillStyle=col['--body'];
+  const limb=(ps,w)=>{ctx.lineWidth=w*u;ctx.beginPath();ps.map(at).forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.stroke()};
+  for(const s of[1,-1]){limb([[s*.2,.17],[s*.27,.25],[s*.30,.33],[s*.325,.45]],.055);limb([[s*.1,.49],[s*.12,.72],[s*.115,.9]],.075);limb([[s*.08,.93],[s*.17,.935]],.04)}
+  ctx.beginPath();[[-.21,.15],[.21,.15],[.15,.47],[-.15,.47]].map(at).forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.closePath();ctx.lineWidth=.03*u;ctx.stroke();ctx.fill();
+  limb([[0,.06],[0,.13]],.04);const hd=at([0,.04]);ctx.beginPath();ctx.arc(hd[0],hd[1],.045*u,0,7);ctx.fill();
+  if(D.pinned[k]){ctx.setLineDash([4,5]);ctx.strokeStyle=col['--mute'];ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(hd[0],B.y-14>4?4:0);ctx.lineTo(hd[0],hd[1]-.045*u);ctx.stroke();ctx.setLineDash([]);text('gantry',hd[0]+8,L.wide?16:B.y-2,13,col['--mute'])}
+  // computer
+  const c5=L.cm5,running=t>=firstCmd;box(c5,col['--ink'],col['--bg'],2);
+  const lines=L.wide?[['Radxa CM5',15,'700','IBM Plex Sans',col['--ink']],['RK3588S, 8 cores',13,'400','IBM Plex Sans',col['--mute']],['Linux 6.12',13,'400','IBM Plex Sans',col['--mute']]]:[['Radxa CM5 · RK3588S · Linux 6.12',14,'700','IBM Plex Sans',col['--ink']]];
+  lines.forEach(([s,z,w,f,c],i)=>text(fit(s,c5.w-20,z,f),c5.x+10,c5.y+22+i*19,z,c,w,f));
+  const pr={x:c5.x+8,y:L.wide?c5.y+c5.h-62:c5.y+34,w:c5.w-16,h:L.wide?52:32};
+  box(pr,running?col['--ink']:col['--rule'],running?col['--ink']:col['--panel'],1);
+  text(running?'standstill · 200 Hz':(t<0.9?'booting…':'bringing up CAN…'),pr.x+10,pr.y+(L.wide?21:21),13,running?col['--bg']:col['--mute'],'600','IBM Plex Mono');
+  if(L.wide&&running)text(`${(cum.s[k]).toLocaleString()} sent`,pr.x+10,pr.y+40,13,col['--bg'],'400','IBM Plex Mono');
+  if(L.imu){ctx.setLineDash([5,4]);box(L.imu,col['--mute'],col['--bg'],1);ctx.setLineDash([]);text('LSM6DSV IMU',L.imu.x+10,L.imu.y+21,13,col['--mute'],'600');text(fit('I2C7, not emulated yet',L.imu.w-20,13,'IBM Plex Sans'),L.imu.x+10,L.imu.y+39,13,col['--mute'])}
+  // SPI links and chips
+  const probed=t>=0.94;
+  for(const[spi,b]of CHIPS){const c=L.chips[b],bc=col[BUSCOL[b]];ctx.strokeStyle=probed?col['--ink']:col['--rule'];ctx.lineWidth=1.5;ctx.beginPath();
+    if(L.wide){ctx.moveTo(c5.x+c5.w,c5.y+c5.h*(.15+.7*CHIPS.findIndex(x=>x[1]===b)/5));ctx.lineTo(c.x,c.y+c.h/2)}else{ctx.moveTo(c.x+c.w/2,c5.y+c5.h);ctx.lineTo(c.x+c.w/2,c.y)}ctx.stroke();
+    const flash=Math.max(0,1-(now-(chipHit[b]||0))/180);
+    box(c,probed?bc:col['--rule'],flash>0?alpha(bc,.12+.2*flash):col['--bg'],probed?2:1);
+    text(fit(NICE[b],c.w-16,14,'IBM Plex Sans'),c.x+8,c.y+20,14,col['--ink'],'600');
+    text(fit(`MCP2518FD ${spi}`,c.w-16,13,'IBM Plex Mono'),c.x+8,c.y+38,13,col['--mute'],'400','IBM Plex Mono')}
+  if(L.wide){text('SPI',c5.x+c5.w+8,c5.y-8,13,col['--mute'])}
+  // buses
+  for(const b in L.paths){const p=L.paths[b];ctx.strokeStyle=t>=busUp?col[BUSCOL[b]]:col['--rule'];ctx.globalAlpha=t>=busUp?.55:1;ctx.lineWidth=2;ctx.beginPath();p.pts.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.stroke();ctx.globalAlpha=1}
+  // motors
+  const r=Math.max(6,u*.016);
+  D.motors.forEach((m,i)=>{const[x,y]=L.spots[i],f=F.m[i],bc=col[BUSCOL[m.bus]];
+    const fl=Math.max(0,1-(now-(hits[i]||0))/220);
+    if(fl>0){ctx.beginPath();ctx.arc(x,y,r+4+6*(1-fl),0,7);ctx.strokeStyle=alpha(bc,fl*.8);ctx.lineWidth=2;ctx.stroke()}
+    ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fillStyle=col['--bg'];ctx.fill();
+    if(f){const v=Math.min(1,Math.sqrt(Math.abs(f[2])/m.tmax*3));ctx.fillStyle=alpha(bc,.18+.82*v);ctx.fill()}
+    ctx.lineWidth=i===hl?3:1.5;ctx.strokeStyle=f?bc:col['--mute'];ctx.stroke();
+    if(i===hl){text(m.name,x+r+6,y-r-2,13,col['--ink'],'600')}});
+  // packets
+  for(const q of parts){const p=L.paths[q.b];if(!p)continue;const[x,y]=along(p,q.d);ctx.beginPath();ctx.arc(x,y,3.2,0,7);
+    if(q.dir>0){ctx.fillStyle=col[BUSCOL[q.b]];ctx.fill()}else{ctx.fillStyle=col['--bg'];ctx.fill();ctx.lineWidth=1.5;ctx.strokeStyle=col[BUSCOL[q.b]];ctx.stroke()}}
+  if(L.wide)text('Bus lines daisy-chain through each motor in CAN ID order',W-8,H-10,13,col['--mute'],'400','IBM Plex Sans','right');
+}
+
+let firstCmd=99,busUp=99;
+function phaseOf(x){if(x<0.9)return'Linux boots';if(x<busUp)return'Drivers load; six CAN controllers probe';if(x<firstCmd)return'Buses up at 1 Mbit/s, waiting for the controller';if(x<D.released_ns/1e9)return'Controller holds the robot on the gantry';if(x<D.end_ns/1e9-0.05)return'Released: the robot stands on its own';return'Done: 60,000 commands, 60,000 replies, 0 errors'}
+
+function step(now){
+  const dt=Math.min(.1,(now-last)/1000);last=now;
+  if(D){
+    if(playing){t+=dt*speed;if(t>=D.end_ns/1e9){t=D.end_ns/1e9;playing=false;$('play').textContent='Replay';$('play').setAttribute('aria-pressed','true')}}
+    const k=Math.min(D.frames.length-1,Math.floor(t*1e9/D.step_ns));
+    if(L&&playing&&k!==lastWin){const from=lastWin<0||k<lastWin||k-lastWin>40?k:lastWin+1;
+      for(let w=from;w<=k;w++)D.buses.forEach((b,bi)=>{const n=D.counts[w][bi][0],p=L.paths[b];if(!n||!p)return;
+        const v=Math.min(3,Math.ceil(n/(8*Math.max(1,speed))));for(let s=0;s<v;s++){rr[b]=((rr[b]||0)+1)%p.motors.length;const mi=p.motors[rr[b]];parts.push({b,d:0,dir:1,mi,to:p.md[mi]})}});
+      lastWin=k}
+    if(!playing&&k!==lastWin)lastWin=k;
+    const sp=(L?Math.max(L.W,L.H):800)*1.6*dt;
+    for(const q of parts){q.d+=q.dir*sp;if(q.dir>0&&q.d>=q.to){q.d=q.to;q.dir=-1;hits[q.mi]=now}else if(q.dir<0&&q.d<=0){q.dead=1;chipHit[q.b]=now}}
+    parts=parts.filter(q=>!q.dead).slice(-400);
+    draw(now);ui(k)}
+  requestAnimationFrame(step)}
+
+let uiAt=0,lastK=-1,conN=-1;
+function ui(k){
+  const now=performance.now();if(k===lastK&&now-uiAt<250)return;uiAt=now;lastK=k;
+  $('ft').textContent=t.toFixed(2)+' s';$('fs').textContent=cum.s[k].toLocaleString();$('fr').textContent=cum.r[k].toLocaleString();
+  $('fp').textContent=D.pelvis[k]!=null?D.pelvis[k].toFixed(3)+' m':'–';$('fpl').textContent=D.pinned[k]?'pelvis, on gantry':'pelvis, standing';
+  $('phase').textContent=phaseOf(t);
+  const rg=$('t');rg.value=Math.round(t/(D.end_ns/1e9)*1000);rg.style.setProperty('--p',rg.value/10+'%');
+  document.querySelectorAll('#marks button').forEach(b=>b.classList.toggle('on',t>=+b.dataset.t&&t<+b.dataset.e));
+  // console
+  let n=0;while(n<D.console.length&&D.console[n][0]<=t)n++;
+  if(n!==conN){conN=n;const term=$('term');term.innerHTML=D.console.slice(Math.max(0,n-200),n).map(([,s])=>{const e=s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+      return /^(standstill|STANDSTILL)/.test(s)?`<span class="c">${e}</span>`:/^\[\s*\d/.test(s)?`<span class="k">${e.slice(0,s.indexOf(']')+1)}</span>${e.slice(s.indexOf(']')+1)}`:`<span class="s">${e}</span>`}).join('\n');term.scrollTop=term.scrollHeight}
+  // table
+  const F=D.frames[k],fmt=(v,d=3)=>v==null?'–':(v<0?'−':'')+Math.abs(v).toFixed(d);
+  $('tb').innerHTML=['can_left_leg','can_right_leg','can_left_arm','can_right_arm','can_waist_neck'].map(b=>{const bi=D.buses.indexOf(b),hx=F.hex[bi],cv=`var(${BUSCOL[b]})`;
+    return `<tr class="bus"><td colspan="6"><b style="color:${cv}">${NICE[b]}</b> <span class="w">out ${hx[0]||'–'}</span><span class="w">in&nbsp; ${hx[1]||'–'}</span></td></tr>`+
+    D.motors.map((m,i)=>[m,i]).filter(([m])=>m.bus===b).map(([m,i])=>{const f=F.m[i],c=F.c[i],tq=f?Math.min(100,Math.abs(f[2])/m.tmax*100*3):0;
+      return `<tr class="m${i===hl?' hl':''}" data-i="${i}"><td>${m.name.replace(/^(left|right) /,'')}</td><td class="mono">0x${m.id.toString(16).toUpperCase().padStart(2,'0')}</td><td>${c?fmt(c[0]):'–'}</td><td>${f?fmt(f[0]):'–'}</td><td><span class="tq"><i style="width:${tq}%;background:${cv}"></i></span>${f?fmt(f[2],1):'–'}</td><td class="hide">${f?f[3].toFixed(0)+' °C':'–'}</td></tr>`}).join('')}).join('')}
+
+function seek(x){t=Math.max(0,Math.min(D.end_ns/1e9,x));parts=[];lastWin=-1;lastK=-1;
+  if(!playing&&t<D.end_ns/1e9){$('play').textContent='Play'}}
+$('play').onclick=()=>{if(!D)return;if(t>=D.end_ns/1e9)seek(0);playing=!playing;$('play').textContent=playing?'Pause':'Play';$('play').setAttribute('aria-pressed',String(!playing))};
+$('t').oninput=e=>{if(D){seek(e.target.value/1000*D.end_ns/1e9);lastK=-1;ui(Math.min(D.frames.length-1,Math.floor(t*1e9/D.step_ns)))}};
+$('speeds').onclick=e=>{const b=e.target.closest('button');if(!b)return;speed=+b.dataset.s;document.querySelectorAll('#speeds button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)))};
+$('tb').onmouseover=e=>{const r=e.target.closest('tr.m');hl=r?+r.dataset.i:-1};
+$('tb').onmouseleave=()=>{hl=-1};
+document.addEventListener('keydown',e=>{if(e.key===' '&&e.target.tagName!=='BUTTON'&&e.target.tagName!=='INPUT'){e.preventDefault();$('play').click()}});
+new MutationObserver(colours).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',colours);
+const ro=new ResizeObserver(()=>{L=null});ro.observe(cv);
+
+async function load(){
+  const res=await fetch('data.json'),rd=res.body.getReader(),chunks=[];let got=0;
+  for(;;){const{done,value}=await rd.read();if(done)break;chunks.push(value);got+=value.length;$('load').textContent=`${Math.round(got/1024)} KB received`}
+  D=JSON.parse(new TextDecoder().decode(await new Blob(chunks).arrayBuffer()));$('load').textContent='';
+  let mx=0;for(const c of D.console){mx=Math.max(mx,c[0]);c[0]=mx}
+  cum={s:[],r:[]};let s=0,r=0;D.counts.forEach((w,i)=>{for(const[a,b]of w){s+=a;r+=b}cum.s[i]=s;cum.r[i]=r});
+  firstCmd=D.frames.findIndex(f=>f.c.some(Boolean))*D.step_ns/1e9;
+  const bu=D.console.find(([,s])=>/link becomes ready|can\d: .*bitrate/i.test(s));busUp=Math.min(firstCmd-0.05,Math.max(1.0,bu?bu[0]:1.2));
+  const marks=[['Boot',0,0.9],['CAN up',0.9,firstCmd],['Controller',firstCmd,D.released_ns/1e9],['Release',D.released_ns/1e9,D.released_ns/1e9+2],['Standing',D.released_ns/1e9+2,D.end_ns/1e9+1]];
+  $('marks').innerHTML=marks.map(([n,a,e])=>`<button data-t="${a}" data-e="${e}">${n} <span class="mono">${a.toFixed(2)} s</span></button>`).join('');
+  $('marks').onclick=e=>{const b=e.target.closest('button');if(b){seek(+b.dataset.t);if(!playing)$('play').click()}};
+  colours();requestAnimationFrame(t0=>{last=t0;step(t0)})}
+colours();
+load().catch(e=>{$('phase').textContent='Could not load the run: '+e.message});
+}
+</script>
+</body>
+</html>
