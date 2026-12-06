@@ -22,7 +22,7 @@ nodes:
   mcb:
     cmd: [sh, -c, 'exec "$SBC_EMU/target/release/sbc-emu" run --board asimov-mcb --kernel "$SBC_EMU/cache/radxa-cm5/Image" --initrd "$OUT/initramfs.cpio.gz" --net lockstep --script "$OUT/mcb.txt" --lockstep "$0" --lockstep-record "$OUT/mcb-session.ndjson" < /dev/null > "$OUT/console.log" 2>&1', $LOCKSTEP]
   head:
-    cmd: [sh, -c, 'exec "$SBC_EMU/target/release/sbc-emu" run --board asimov-head --kernel "$SBC_EMU/cache/pi5/Image" --initrd "$SBC_EMU/cache/pi5/initramfs.cpio.gz" --net lockstep --script "$OUT/head.txt" --lockstep "$0" --lockstep-record "$OUT/head-session.ndjson" < /dev/null > "$OUT/head-console.log" 2>&1', $LOCKSTEP]
+    cmd: [sh, -c, 'exec "$SBC_EMU/target/release/sbc-emu" run --board asimov-head --kernel "$SBC_EMU/cache/pi5/Image" --dtb "$SBC_EMU/cache/pi5/bcm2712-rpi-5-b.dtb" --initrd "$SBC_EMU/cache/pi5/initramfs.cpio.gz" --net lockstep --script "$OUT/head.txt" --lockstep "$0" --lockstep-record "$OUT/head-session.ndjson" < /dev/null > "$OUT/head-console.log" 2>&1', $LOCKSTEP]
   world:
     # shellcheck disable=SC2086 (PUSH is a list of options)
     cmd: [sh, -c, 'cd "$ASIMOV_TWIN" && exec uv run --project bridge python -m bridge.v1node --lockstep "$0" --out "$OUT" --trace-every 10 --end-after-silence-ms 100 $PUSH 2> "$OUT/bridge.log"', $LOCKSTEP]
