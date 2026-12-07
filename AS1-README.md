@@ -257,3 +257,62 @@ Result (2026-12-06):
 - `REPEAT=1`: the two runs' `events.ndjson` (20 MB) and `session.ndjson` (37 MB) are byte-identical; `conformance/check.py run-dir` passes on both (warnings only). The head replays its part of the kernel's session alone (`--lockstep-replay run/session.ndjson#head`) with "replay identical".
 - `VECTOR=1` (4 s, 9,867 rounds, 10 s of wall time): passes, `events.ndjson` identical in both runs; `out/both-vector/run` is the run directory.
 - `bridge/v1node.py` now sends a step's replies in time order: with a third node the kernel splits rounds at the head's wake times, replies queued in several steps came due together, and the world's events went back in time (`check.py` E1). The two-node stand-still's events are unchanged byte for byte.
+
+## Demo: the systems view
+
+```sh
+SBC_EMU=../sbc-emu-rk3588-spi-gpio OUT=out/demo-both sh scripts/run-both-lockstep.sh   # a run (about a minute)
+sh viz/demo/run-demo.sh out/demo-both                  # build, render, serve: http://127.0.0.1:8770/
+VIDEO=0 sh viz/demo/run-demo.sh out/demo-both          # without the fallback videos
+FILM=out/demo-both/film.mp4 sh viz/demo/run-demo.sh out/demo-both   # the page as a film
+```
+
+One page that replays a recorded lock-step run at real time, with play, pause, speed and
+scrubbing. A run is computed several times slower than real time (the two-board run above takes
+about 3×, the vendor software at a 100 µs slice about 14×), so the page replays it and does not
+run it live. Everything on the page comes from the run's records:
+
+- **World:** the robot in 3D (three.js, orbitable), posed from the world's `trace.csv` at 100 Hz.
+  `viz/demo/build.py` runs forward kinematics on the model for every row and writes each visual
+  mesh's world pose (`poses.bin`) and the model's meshes, simplified to 4 mm (`robot.bin`).
+  The gantry's strap shows while the pelvis is pinned.
+- **Head camera:** the same scene drawn from a camera on the head. Menlo's model has no camera.
+  The README says only "2MP monocular camera", so the placement is assumed (`viz/demo/scene.py`):
+  - on `neck_pitch_link`, so it turns with the neck;
+  - at the front of the head mesh, 5 cm above the pitch axis;
+  - looking straight ahead, level at neck pitch 0;
+  - 55° vertical field of view.
+
+  The boxes, the wall with a checkerboard and the gantry frame are only in the render scene. The
+  physics of a run never sees them.
+- **Consoles:** both boards' serial consoles, rebuilt from the kernel's `serial` events. Each line
+  appears at its virtual time. A prompt that waits for its command shows the prompt first.
+- **System:**
+  - the kernel's wires as a diagram: head ⇄ eth0 ⇄ CM5 ⇄ six CAN buses ⇄ motors ⇄ MuJoCo, and the
+    IMU signal;
+  - frames per second per wire and direction, counted from `events.ndjson` in 100 ms bins;
+  - the robot's mode: the firmware's own, if a pattern names it, else the motor commands' gains
+    (none, zero torque, damping with kp 0, or position hold with kp > 0);
+  - the gantry and the pelvis height.
+- **Timeline:**
+  - key moments from console patterns: Linux boots, link up, the shell prompt, the scripts'
+    markers, power-off;
+  - the first Ethernet frame, the first motor command with gain, and the gantry release;
+  - the motor command state, and the pelvis height plot.
+
+  Click or drag the timeline to scrub; ← and → jump between moments.
+- **Clock:** the virtual time, and the cost of the run: its wall time against its virtual time,
+  from the kernel's `result.json`.
+
+Notes:
+
+- `--moments FILE.json` adds patterns, for example a firmware's own mode lines
+  (`{"regex": "...", "label": "...", "mode": "{1}"}`; see `build.py`).
+- three.js comes from cdn.jsdelivr.net. `THREE=path/to/three` copies a local package next to the
+  page.
+- Without three.js the page shows `third.mp4` and `headcam.mp4`. `viz/demo/render.py` draws them
+  with a small CPU rasterizer (`softrender.py`), because MuJoCo's offscreen renderer needs a
+  CoreGraphics connection, which sandboxes and SSH sessions lack.
+- `viz/demo/serve.py` serves the page on 127.0.0.1 only, with the range requests that video
+  seeking needs.
+- `film.py` films the page frame by frame in headless Chromium (Playwright), after a title card.

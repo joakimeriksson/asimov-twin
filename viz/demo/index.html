@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Asimov 1 · systems view</title>
+<style>
+  :root { --bg: #0f1216; --panel: #12161c; --edge: #2a313b; --ink: #e6e9ee; --dim: #8a94a3; --faint: #4c5562;
+          --accent: #f2a541; --ok: #59c27b; --bad: #e0605a; --blue: #5aa6e8; --teal: #3cb0a0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; }
+  #app { display: grid; height: 100vh; grid-template-rows: 46px 1fr 168px; gap: 8px; padding: 8px; }
+  header { display: flex; align-items: center; gap: 18px; padding: 0 12px; background: var(--panel); border: 1px solid var(--edge); border-radius: 8px; }
+  header h1 { font-size: 13px; margin: 0; color: var(--accent); font-weight: 600; letter-spacing: .04em; white-space: nowrap; }
+  header .sub { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header .spacer { flex: 1; }
+  .clock { font-size: 22px; font-weight: 600; letter-spacing: .02em; font-variant-numeric: tabular-nums; }
+  .clock small { font-size: 11px; color: var(--dim); font-weight: 400; margin-left: 4px; }
+  .cost { color: var(--dim); max-width: 380px; line-height: 1.25; font-size: 11px; }
+  .cost b { color: var(--accent); font-weight: 600; }
+  .badge { padding: 2px 8px; border-radius: 10px; border: 1px solid var(--edge); color: var(--dim); white-space: nowrap; }
+  .badge.ok { color: var(--ok); border-color: #2d5a3c; }
+  main { display: grid; grid-template-columns: minmax(0, 1.42fr) minmax(0, 1fr); gap: 8px; min-height: 0; }
+  .col { display: grid; gap: 8px; min-height: 0; }
+  .left { grid-template-rows: minmax(0, 1.25fr) minmax(0, 1fr); }
+  .right { grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr); }
+  .panel { position: relative; background: var(--panel); border: 1px solid var(--edge); border-radius: 8px; overflow: hidden; min-height: 0; }
+  .panel > .title { position: absolute; top: 7px; left: 10px; z-index: 2; color: var(--dim); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; pointer-events: none; }
+  .panel > .title b { color: var(--ink); font-weight: 600; }
+  #view3d canvas, #view3d video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .hint { position: absolute; bottom: 8px; left: 10px; color: var(--dim); background: rgba(10,12,16,.6); padding: 2px 7px; border-radius: 5px; font-size: 11px; z-index: 2; }
+  kbd { color: var(--dim); border: 1px solid #3a4350; border-radius: 4px; padding: 0 4px; }
+  #toast { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); z-index: 3; background: rgba(10, 12, 16, .82);
+           border: 1px solid var(--edge); border-left: 4px solid var(--accent); border-radius: 6px; padding: 8px 14px; font-size: 14px;
+           opacity: 0; transition: opacity .35s; pointer-events: none; white-space: nowrap; }
+  #toast.on { opacity: 1; }
+  .status3d { position: absolute; top: 30px; left: 10px; z-index: 2; display: grid; grid-template-columns: auto auto; gap: 1px 12px; color: var(--dim); font-size: 11px; background: rgba(10,12,16,.55); padding: 6px 9px; border-radius: 6px; }
+  .status3d span:nth-child(even) { color: var(--ink); text-align: right; font-variant-numeric: tabular-nums; }
+  #headcam { aspect-ratio: 16 / 9; }
+  #headcam canvas, #headcam video { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .rec { position: absolute; top: 7px; right: 10px; z-index: 2; color: var(--ink); font-size: 11px; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px #000; }
+  .rec i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--bad); margin-right: 5px; vertical-align: 0; }
+  .camnote { position: absolute; bottom: 6px; left: 10px; right: 10px; z-index: 2; color: #c9d0da; font-size: 10px; text-shadow: 0 1px 2px #000; opacity: .8; }
+  .console { display: flex; flex-direction: column; }
+  .console .head { display: flex; justify-content: space-between; padding: 6px 10px; border-bottom: 1px solid var(--edge); color: var(--dim); font-size: 11px; letter-spacing: .04em; }
+  .console .head b { color: var(--ink); font-weight: 600; }
+  .console pre { flex: 1; margin: 0; padding: 6px 10px; overflow: hidden; white-space: pre; font-size: 10.5px; line-height: 1.38; color: #b9c1cc; display: flex; flex-direction: column; justify-content: flex-end; }
+  .console pre div { overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; }
+  .console .ts { color: var(--faint); }
+  .console .pr { color: var(--accent); }
+  .console .mk { color: var(--ok); }
+  .console .new { color: #fff; }
+  .console .cur::after { content: "▌"; color: var(--accent); animation: blink 1s steps(1) infinite; }
+  .console.off pre { opacity: .45; }
+  @keyframes blink { 50% { opacity: 0; } }
+  #sys svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  footer { display: grid; grid-template-columns: 150px 1fr; gap: 8px; min-height: 0; }
+  .transport { display: flex; flex-direction: column; gap: 6px; justify-content: center; padding: 8px 10px; background: var(--panel); border: 1px solid var(--edge); border-radius: 8px; }
+  .transport button, .transport select { background: #1a2029; color: var(--ink); border: 1px solid #3a4350; border-radius: 5px; padding: 4px 6px; font: inherit; cursor: pointer; }
+  .transport button:hover { border-color: var(--accent); }
+  .transport .row { display: flex; gap: 6px; }
+  .transport .row > * { flex: 1; }
+  #timeline { position: relative; }
+  #timeline canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }
+  #err { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: var(--bg); color: var(--bad); font-size: 14px; z-index: 10; }
+</style>
+<script>
+// three.js: the copy next to the page (build.py --three DIR) if there is one, else the CDN
+(function () {
+  let base = "https://cdn.jsdelivr.net/npm/three@0.160.0/";
+  try { const x = new XMLHttpRequest(); x.open("HEAD", "three/build/three.module.js", false); x.send(); if (x.status === 200) base = "./three/"; } catch (e) {}
+  const m = document.createElement("script"); m.type = "importmap";
+  m.textContent = JSON.stringify({ imports: { three: base + "build/three.module.js", "three/addons/": base + "examples/jsm/" } });
+  document.currentScript.after(m);
+})();
+</script>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1 id="title">ASIMOV 1</h1>
+    <span class="badge" id="verdict">–</span>
+    <span class="sub" id="runname"></span>
+    <span class="spacer"></span>
+    <span class="cost" id="cost"></span>
+    <span class="clock" id="clock">0.000<small>s virtual</small></span>
+  </header>
+  <main>
+    <div class="col left">
+      <div class="panel" id="view3d">
+        <div class="title"><b>World</b> · MuJoCo trace, third person</div>
+        <div class="status3d" id="status3d"></div>
+        <div id="toast"></div>
+        <div class="hint" id="hint3d">drag to orbit · scroll to zoom · <kbd>F</kbd> follow</div>
+      </div>
+      <div class="panel" id="sys">
+        <div class="title"><b>System</b> · wires of the lock-step kernel, frames per second of virtual time</div>
+      </div>
+    </div>
+    <div class="col right">
+      <div class="panel" id="headcam">
+        <div class="title"><b>Head camera</b> · what the robot sees</div>
+        <div class="rec" id="rec"><i></i>CAM 0</div>
+        <div class="camnote" id="camnote"></div>
+      </div>
+      <div class="panel console" id="con-head"><div class="head"><span><b>HEAD</b> · Raspberry Pi 5 · serial console</span><span id="con-head-n"></span></div><pre></pre></div>
+      <div class="panel console" id="con-mcb"><div class="head"><span><b>MOTION BOARD</b> · Radxa CM5 · serial console</span><span id="con-mcb-n"></span></div><pre></pre></div>
+    </div>
+  </main>
+  <footer>
+    <div class="transport">
+      <div class="row"><button id="play" title="space">❚❚ pause</button></div>
+      <div class="row"><button id="prev" title="←">◀ moment</button><button id="next" title="→">▶</button></div>
+      <div class="row"><select id="speed" title="playback speed (1 = real time)">
+        <option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1× real time</option>
+        <option value="2">2×</option><option value="4">4×</option></select></div>
+    </div>
+    <div class="panel" id="timeline"><canvas></canvas></div>
+  </footer>
+</div>
+<div id="err"></div>
+<script type="module">
+// ---------------------------------------------------------------- data
+const $ = (id) => document.getElementById(id);
+const P = new URLSearchParams(location.search);
+let D, POSES, ROBOT;
+try {
+  const [d, p, r] = await Promise.all([fetch("data.json").then((x) => x.json()),
+    fetch("poses.bin").then((x) => x.arrayBuffer()), fetch("robot.bin").then((x) => x.arrayBuffer())]);
+  D = d; POSES = new Float32Array(p); ROBOT = r;
+} catch (e) {
+  $("err").style.display = "flex"; $("err").textContent = "could not load the demo's data (data.json, poses.bin, robot.bin): " + e;
+  throw e;
+}
+const NM = D.meshes.length, SLOT = (NM + 1) * 7;
+const T_END = D.run.t_end;
+const NODE = { head: "HEAD", mcb: "MOTION BOARD", world: "WORLD" };
+
+// ---------------------------------------------------------------- header
+$("title").textContent = D.title;
+$("verdict").textContent = "kernel: " + (D.run.verdict || "?");
+if (D.run.verdict === "pass") $("verdict").classList.add("ok");
+$("runname").textContent = `run ${D.run.name} · nodes ${D.run.nodes.join(", ")} · slice ${D.run.slice_us ?? "?"} µs · ${(D.run.rounds || 0).toLocaleString("en")} lock-step rounds`;
+$("cost").innerHTML = D.run.slowdown
+  ? `replayed at real time · computing it took <b>${D.run.slowdown}× real time</b><br>${D.run.wall_s.toFixed(0)} s of wall time for ${D.run.sim_s.toFixed(1)} s of virtual time`
+  : "a replay of a recorded run";
+$("camnote").textContent = "rendered from the trace on the model · " + D.head_camera.note;
+
+// ---------------------------------------------------------------- clock
+let now = +(P.get("t") || 0), playing = !P.has("paused"), speed = 1, lastWall = performance.now(), holdUntil = 0;
+function setPlaying(p) { playing = p; $("play").textContent = p ? "❚❚ pause" : "▶ play"; }
+setPlaying(playing);
+$("play").onclick = () => { if (now >= T_END) now = 0; setPlaying(!playing); };
+$("speed").onchange = (e) => { speed = +e.target.value; };
+const momentTimes = () => D.moments.map((m) => m.t);
+$("prev").onclick = () => { const t = momentTimes().filter((x) => x < now - 0.05).pop(); seek(t ?? 0); };
+$("next").onclick = () => { const t = momentTimes().find((x) => x > now + 0.05); if (t !== undefined) seek(t); };
+addEventListener("keydown", (e) => {
+  if (e.target.tagName === "SELECT") return;
+  if (e.code === "Space") { e.preventDefault(); $("play").onclick(); }
+  else if (e.code === "ArrowLeft") $("prev").onclick();
+  else if (e.code === "ArrowRight") $("next").onclick();
+  else if (e.code === "KeyF") view3d.follow = !view3d.follow;
+});
+function seek(t) { now = Math.max(0, Math.min(T_END, t)); for (const c of consoles) c.last = -2; }
+
+// ---------------------------------------------------------------- the trace
+const TR = D.trace;
+const frameAt = (t) => Math.max(0, Math.min(TR.n - 1, Math.round((t - TR.t0) / TR.dt)));
+const pelvisIdx = Math.max(0, D.meshes.findIndex((m) => m.body === "pelvis_link"));
+const pinnedAt = (t) => TR.pinned_until === null || t < TR.pinned_until;
+function cmdState(t) { const b = Math.floor(t / D.bin_s); return D.cmd_state[Math.min(b, D.cmd_state.length - 1)] ?? -1; }
+const CMD = { "-1": ["no motor commands", "#4c5562"], 0: ["zero torque", "#8a94a3"], 1: ["damping (kp = 0)", "#5aa6e8"], 2: ["position hold (kp > 0)", "#59c27b"] };
+function modeAt(t) { let m = null; for (const [mt, name] of D.modes) { if (mt <= t) m = name; else break; } return m; }
+
+// ---------------------------------------------------------------- consoles
+class Console {
+  constructor(node, el) {
+    this.lines = D.consoles[node] || []; this.el = el; this.pre = el.querySelector("pre"); this.count = $(el.id + "-n");
+    this.last = -2; this.lastLen = -1; this.node = node;
+    if (!this.lines.length) this.pre.textContent = "(no console output in this run)";
+  }
+  idx(t) { let lo = 0, hi = this.lines.length; while (lo < hi) { const m = (lo + hi) >> 1; if (this.lines[m][0] <= t) lo = m + 1; else hi = m; } return lo; }
+  vis(line, t) { if (line[2]) for (const [ct, cn] of line[2]) if (ct > t) return cn; return line[1].length; }
+  update(t) {
+    const i = this.idx(t);
+    const lastLine = i > 0 ? this.lines[i - 1] : null;
+    const len = lastLine ? this.vis(lastLine, t) : 0;
+    const fresh = lastLine && t - lastLine[0] < 0.25;
+    if (i === this.last && len === this.lastLen && !fresh && !this.wasFresh) return;
+    this.last = i; this.lastLen = len; this.wasFresh = fresh;
+    const from = Math.max(0, i - 48);
+    const parts = [];
+    for (let k = from; k < i; k++) {
+      const ln = this.lines[k];
+      let s = ln[1]; if (k === i - 1) s = s.slice(0, len);
+      parts.push(`<div class="${k === i - 1 ? "cur " : ""}${t - ln[0] < 0.25 ? "new" : ""}">${fmt(s)}</div>`);
+    }
+    this.pre.innerHTML = parts.join("") || '<div class="cur"></div>';
+    this.count.textContent = `${i} lines`;
+    this.el.classList.toggle("off", lastLine && /Power down/.test(lastLine[1]));
+  }
+}
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+function fmt(s) {
+  if (!s) return "&nbsp;";
+  let m = s.match(/^(\[\s*\d+\.\d+\])(.*)$/);
+  if (m) return `<span class="ts">${esc(m[1])}</span>${esc(m[2])}`;
+  m = s.match(/^(\S+[#$] )(.*)$/);
+  if (m) return `<span class="pr">${esc(m[1])}</span>${esc(m[2])}`;
+  if (/^[A-Z0-9]+_[A-Z0-9_]+/.test(s) || /\b(OK|passed|Link is Up|STAND)\b/.test(s)) return `<span class="mk">${esc(s)}</span>`;
+  return esc(s);
+}
+const consoles = [new Console("head", $("con-head")), new Console("mcb", $("con-mcb"))];
+
+// ---------------------------------------------------------------- system diagram
+const SVGNS = "http://www.w3.org/2000/svg";
+const svg = document.createElementNS(SVGNS, "svg"); $("sys").appendChild(svg);
+svg.setAttribute("viewBox", "0 0 1000 420"); svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+const el = (tag, attrs, parent = svg, text) => { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text !== undefined) e.textContent = text; parent.appendChild(e); return e; };
+svg.innerHTML = `<defs><filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>`;
+function box(x, y, w, h, title, lines, color = "#f2a541") {
+  const g = el("g", {});
+  el("rect", { x, y, width: w, height: h, rx: 8, fill: "#171c23", stroke: "#2f3743" }, g);
+  el("rect", { x, y, width: 4, height: h, rx: 2, fill: color }, g);
+  el("text", { x: x + 14, y: y + 20, fill: "#e6e9ee", "font-size": 13, "font-weight": 600 }, g, title);
+  const tx = lines.map((s, i) => el("text", { x: x + 14, y: y + 38 + i * 15, fill: "#8a94a3", "font-size": 10.5 }, g, s));
+  return { g, tx, rect: g.firstChild };
+}
+const B = {
+  head: box(20, 40, 190, 120, "HEAD · Pi 5", ["sbc-emu --board asimov-head", "BCM2712, 4× Cortex-A76", "eth0 10.0.0.1", ""], "#5aa6e8"),
+  mcb: box(330, 40, 210, 120, "MOTION BOARD · CM5", ["sbc-emu --board asimov-mcb", "RK3588, 6 MCP2518FD CAN", "eth0 10.0.0.2 · IMU on i2c7", ""], "#f2a541"),
+  motors: box(720, 40, 170, 120, "25 MOTORS", ["ENCOS, MIT commands", "modelled in the bridge", "5 buses + BMS", ""], "#3cb0a0"),
+  world: box(720, 285, 270, 115, "WORLD · MuJoCo", ["Menlo's 25-DoF model, 1 kHz", "bridge.v1node: motors, gantry, IMU", "", ""], "#59c27b"),
+  imu: box(330, 285, 210, 115, "IMU · LSM6DSV", ["gyro + accel from the model", "signal world.imu → mcb.imu", "", ""], "#b48ef0"),
+};
+// the robot's mode and the gantry, a big readout
+const modeG = el("g", {});
+el("text", { x: 22, y: 210, fill: "#8a94a3", "font-size": 10.5, "letter-spacing": "0.08em" }, modeG, "ROBOT MODE");
+const modeTxt = el("text", { x: 22, y: 242, fill: "#e6e9ee", "font-size": 26, "font-weight": 700 }, modeG, "–");
+const modeSub = el("text", { x: 22, y: 262, fill: "#8a94a3", "font-size": 10.5 }, modeG, "");
+el("text", { x: 22, y: 300, fill: "#8a94a3", "font-size": 10.5, "letter-spacing": "0.08em" }, modeG, "GANTRY");
+const gantryTxt = el("text", { x: 22, y: 324, fill: "#e6e9ee", "font-size": 18, "font-weight": 600 }, modeG, "–");
+el("text", { x: 22, y: 358, fill: "#8a94a3", "font-size": 10.5, "letter-spacing": "0.08em" }, modeG, "PELVIS HEIGHT");
+const pelvisTxt = el("text", { x: 22, y: 382, fill: "#e6e9ee", "font-size": 18, "font-weight": 600 }, modeG, "–");
+
+function wire(path, label, lx, ly, color, ports) {
+  const g = el("g", {});
+  el("path", { d: path, stroke: "#2a313b", "stroke-width": 7, fill: "none", "stroke-linecap": "round" }, g);
+  const live = el("path", { d: path, stroke: color, "stroke-width": 3, fill: "none", "stroke-dasharray": "2 10", "stroke-linecap": "round", filter: "url(#glow)", opacity: 0 }, g);
+  const t1 = el("text", { x: lx, y: ly, fill: "#8a94a3", "font-size": 10.5 }, g, label);
+  const t2 = el("text", { x: lx, y: ly + 15, fill: "#e6e9ee", "font-size": 11.5, "font-weight": 600 }, g, "");
+  return { live, t2, ports, color };
+}
+const canBuses = ["can_left_leg", "can_right_leg", "can_left_arm", "can_right_arm", "can_waist_neck", "can_bms"];
+const W = {
+  eth: wire("M 210 100 L 330 100", "eth0 · 1 GbE", 218, 78, "#5aa6e8", ["eth0"]),
+  imu: wire("M 720 345 L 540 345 M 435 285 L 435 160", "", 548, 335, "#b48ef0", []),
+  pose: wire("M 805 285 L 805 160", "", 0, 0, "#59c27b", []),
+};
+const canW = canBuses.map((b, i) => {
+  const y = 52 + i * 19;
+  return wire(`M 540 ${y} L 720 ${y}`, "", 0, 0, b === "can_bms" ? "#8a94a3" : "#3cb0a0", [b]);
+});
+const canLbl = canBuses.map((b, i) => el("text", { x: 552, y: 49 + i * 19, fill: "#8a94a3", "font-size": 9.5 }, svg, ""));
+el("text", { x: 548, y: 178, fill: "#8a94a3", "font-size": 10.5 }, svg, "6 × CAN · 1 Mbit/s");
+const canTot = el("text", { x: 548, y: 194, fill: "#e6e9ee", "font-size": 11.5, "font-weight": 600 }, svg, "");
+const physTx = el("text", { x: 820, y: 60, fill: "#8a94a3", "font-size": 10.5 }, svg, "");
+el("text", { x: 813, y: 228, fill: "#8a94a3", "font-size": 10.5 }, svg, "torques ↓  joint state ↑");
+function rate(series, t, win = 3) {     // frames/s averaged over `win` bins ending at t
+  if (!series) return 0;
+  const b = Math.floor(t / D.bin_s); let s = 0, n = 0;
+  for (let k = Math.max(0, b - win + 1); k <= b && k < series.length; k++) { s += series[k]; n++; }
+  return n ? s / (n * D.bin_s) : 0;
+}
+function total(series, t) { if (!series) return 0; const b = Math.floor(t / D.bin_s); let s = 0; for (let k = 0; k <= b && k < series.length; k++) s += series[k]; return s; }
+const fr = (x) => x >= 1000 ? (x / 1000).toFixed(x >= 10000 ? 0 : 1) + "k" : Math.round(x).toString();
+function dirRates(port, t, win) { const s = D.wires[port] || {}; const o = {}; for (const n in s) o[n] = rate(s[n], t, win); return o; }
+let dashPhase = 0;
+function updateSystem(t, dtWall) {
+  dashPhase -= dtWall * 40;
+  const glow = (w, r) => { w.live.setAttribute("opacity", r > 0 ? Math.min(1, 0.35 + Math.log10(1 + r) / 4) : 0); w.live.setAttribute("stroke-dashoffset", dashPhase); };
+  // Ethernet: per direction, frames/s over the last second (sparse)
+  const e = dirRates("eth0", t, 10);
+  const eh = e.head || 0, em = e.mcb || 0;
+  glow(W.eth, eh + em);
+  const et = D.wires.eth0 || {};
+  W.eth.t2.textContent = `→ ${fr(eh)}/s  ← ${fr(em)}/s`;
+  B.head.tx[3].textContent = `sent ${total(et.head, t)} frames`;
+  B.mcb.tx[3].textContent = `sent ${total(et.mcb, t)} eth · ${fr(canBuses.reduce((s, b) => s + total((D.wires[b] || {}).mcb, t), 0))} CAN`;
+  let tot = 0;
+  canBuses.forEach((b, i) => {
+    const r = dirRates(b, t, 3); const out = r.mcb || 0, back = r.world || 0; tot += out + back;
+    glow(canW[i], out + back);
+    canLbl[i].textContent = `${b.replace("can_", "")}  ${fr(out)}↓ ${fr(back)}↑`;
+  });
+  canTot.textContent = `${fr(tot)} frames/s`;
+  const imu = rate(D.signals.imu, t, 3);
+  glow(W.imu, imu); glow(W.pose, imu);
+  B.imu.tx[2].textContent = `${fr(imu)} samples/s`;
+  B.motors.tx[3].textContent = `${(cmdState(t) >= 0 ? CMD[cmdState(t)][0] : "idle")}`;
+  B.world.tx[2].textContent = `t = ${t.toFixed(3)} s · ${D.run.physics_steps ? Math.min(D.run.physics_steps, Math.round(t * 1000)).toLocaleString("en") : "?"} physics steps`;
+  B.world.tx[3].textContent = pinnedAt(t) ? "pelvis welded to the gantry" : "free: standing on its own feet";
+  const fw = modeAt(t), cs = cmdState(t);
+  modeTxt.textContent = fw || (cs === 2 ? "HOLD" : cs === 1 ? "DAMP" : cs === 0 ? "ZERO TORQUE" : "LIMP");
+  modeTxt.setAttribute("fill", CMD[cs][1] === "#4c5562" ? "#e6e9ee" : CMD[cs][1]);
+  modeSub.textContent = (fw ? "firmware's mode · " : "") + "motors: " + CMD[cs][0];
+  gantryTxt.textContent = pinnedAt(t) ? "holding" : "released";
+  gantryTxt.setAttribute("fill", pinnedAt(t) ? "#f2a541" : "#59c27b");
+  pelvisTxt.textContent = (TR.z[frameAt(t)] ?? 0).toFixed(3) + " m";
+  for (const [n, bx] of Object.entries(B)) {
+    const off = (n === "head" || n === "mcb") && consoles.find((c) => c.node === n)?.el.classList.contains("off");
+    bx.g.setAttribute("opacity", off ? 0.45 : 1);
+  }
+}
+
+// ---------------------------------------------------------------- timeline
+const tl = $("timeline").querySelector("canvas"), tctx = tl.getContext("2d");
+const zs = TR.z, zmin = Math.min(...zs), zmax = Math.max(...zs);
+let tlW = 0, tlH = 0;
+const PAD = 14;
+const tx = (t) => PAD + (t / T_END) * (tlW - 2 * PAD);
+function sizeTl() { const r = tl.getBoundingClientRect(); tlW = r.width; tlH = r.height; tl.width = r.width * devicePixelRatio; tl.height = r.height * devicePixelRatio; tctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0); }
+function drawTl(t) {
+  const c = tctx; c.clearRect(0, 0, tlW, tlH);
+  // moments: labels in three rows above, ticks
+  c.font = "10.5px ui-monospace, Menlo, monospace"; c.textBaseline = "top";
+  const rows = [-1e9, -1e9, -1e9, -1e9];
+  const order = D.moments.map((m, i) => i).sort((a, b) => (D.moments[b].key ? 1 : 0) - (D.moments[a].key ? 1 : 0));
+  const placed = new Map();
+  for (const i of order) {           // key moments first, then the rest where they fit
+    const m = D.moments[i], w = c.measureText(m.label).width + 10, x = Math.min(tx(m.t), tlW - w - 4);
+    const r = rows.findIndex((end, k) => !rowsUsed[k].some(([a, b]) => x < b && x + w > a));
+    if (r >= 0) { rowsUsed[r].push([x, x + w]); placed.set(i, r); }
+  }
+  rowsUsed.forEach((u) => { u.length = 0; });
+  for (const [i, m] of D.moments.entries()) {
+    const x = tx(m.t), r = placed.get(i), past = m.t <= t, near = hoverM === i;
+    const y = 6 + (r ?? 0) * 13;
+    c.fillStyle = m.key ? "#f2a541" : near ? "#ffffff" : past ? "#c9d0da" : "#5a6472";
+    if (r !== undefined) c.fillText(m.label, Math.min(x, tlW - c.measureText(m.label).width - 14) + 3, y);
+    else if (near) { c.fillStyle = "#ffffff"; c.fillText(m.label, Math.min(x + 3, tlW - c.measureText(m.label).width - 8), 6 + 3 * 13); }
+    c.strokeStyle = m.key ? "rgba(242,165,65,.8)" : past ? "rgba(201,208,218,.35)" : "rgba(90,100,114,.35)";
+    c.beginPath(); c.moveTo(x + 0.5, y); c.lineTo(x + 0.5, tlH - 20); c.stroke();
+  }
+  // the pelvis height plot
+  const py0 = 62, py1 = tlH - 42;
+  const lo = zmin - 0.002, hi = zmax + 0.002;
+  const yz = (z) => py1 - (z - lo) / (hi - lo) * (py1 - py0);
+  c.fillStyle = "#8a94a3"; c.fillText(`pelvis z ${hi.toFixed(3)}`, tlW - 120, py0 - 2); c.fillText(lo.toFixed(3) + " m", tlW - 120, py1 - 10);
+  c.lineWidth = 1.5; c.strokeStyle = "rgba(90,166,232,.35)"; c.beginPath();
+  for (let i = 0; i < TR.n; i += 2) { const tt = TR.t0 + i * TR.dt, x = tx(tt), y = yz(zs[i]); i ? c.lineTo(x, y) : c.moveTo(x, y); }
+  c.stroke();
+  c.strokeStyle = "#5aa6e8"; c.beginPath();
+  const iEnd = frameAt(t);
+  for (let i = 0; i <= iEnd; i += 2) { const tt = TR.t0 + i * TR.dt, x = tx(tt), y = yz(zs[i]); i ? c.lineTo(x, y) : c.moveTo(x, y); }
+  c.stroke(); c.lineWidth = 1;
+  // the motor command band and the gantry band
+  const by = tlH - 34;
+  for (let b = 0; b < D.cmd_state.length; b++) { c.fillStyle = CMD[D.cmd_state[b]][1]; c.globalAlpha = b * D.bin_s <= t ? 0.95 : 0.4; c.fillRect(tx(b * D.bin_s), by, Math.max(1, tx((b + 1) * D.bin_s) - tx(b * D.bin_s)), 6); }
+  const pu = TR.pinned_until ?? T_END;
+  c.fillStyle = "#f2a541"; c.globalAlpha = 0.8; c.fillRect(tx(0), by + 9, tx(pu) - tx(0), 3); c.globalAlpha = 1;
+  c.fillStyle = "#8a94a3"; c.fillText("motor commands", PAD, by - 13);
+  c.fillText("gantry", tx(0) + 2, by + 13);
+  // the axis
+  c.fillStyle = "#4c5562"; const step = T_END > 30 ? 5 : T_END > 12 ? 2 : 1;
+  for (let s = 0; s <= T_END; s += step) { c.fillText(s + " s", tx(s) - 6, tlH - 12); }
+  // the playhead
+  const x = tx(t); c.strokeStyle = "#f2a541"; c.lineWidth = 2; c.beginPath(); c.moveTo(x, 4); c.lineTo(x, tlH - 16); c.stroke(); c.lineWidth = 1;
+}
+let dragging = false, hoverM = -1;
+const rowsUsed = [[], [], [], []];
+tl.addEventListener("mousemove", (e) => { const r = tl.getBoundingClientRect(), x = e.clientX - r.left; let best = -1, bd = 8;
+  D.moments.forEach((m, i) => { const d = Math.abs(tx(m.t) - x); if (d < bd) { bd = d; best = i; } }); hoverM = best; tl.title = best >= 0 ? D.moments[best].label + " · " + D.moments[best].t.toFixed(3) + " s" : ""; });
+tl.addEventListener("mouseleave", () => { hoverM = -1; });
+const scrub = (e) => { const r = tl.getBoundingClientRect(); seek((e.clientX - r.left - PAD) / (tlW - 2 * PAD) * T_END); };
+tl.addEventListener("pointerdown", (e) => { dragging = true; tl.setPointerCapture(e.pointerId); scrub(e); });
+tl.addEventListener("pointermove", (e) => { if (dragging) scrub(e); });
+tl.addEventListener("pointerup", () => { dragging = false; });
+addEventListener("resize", sizeTl); sizeTl();
+
+// ---------------------------------------------------------------- toast for key moments
+let toastOn = null;
+function moments(t) {        // the latest moment of the last 2.5 s of virtual time (deterministic: scrubbing and filming show it too)
+  let m = null; for (const x of D.moments) { if (x.t <= t && t - x.t < 2.5) m = x; }
+  if (m !== toastOn) { toastOn = m; if (m) $("toast").textContent = (m.key ? "★ " : "") + m.label; $("toast").classList.toggle("on", !!m); }
+}
+
+// ---------------------------------------------------------------- the 3D views (three.js; pre-rendered video if it fails)
+const view3d = { follow: true, ok: false };
+let draw3d = () => {};
+async function init3d() {
+  if (P.has("video")) throw new Error("video requested");
+  const THREE = await import("three");
+  const { OrbitControls } = await import("three/addons/controls/OrbitControls.js");
+  THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
+  const host = $("view3d"), camHost = $("headcam");
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(devicePixelRatio); renderer.shadowMap.enabled = true; 
+  renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  host.prepend(renderer.domElement);
+  const camR = new THREE.WebGLRenderer({ antialias: true });
+  camR.setPixelRatio(1); camR.outputColorSpace = THREE.SRGBColorSpace; camR.toneMapping = THREE.ACESFilmicToneMapping; camR.shadowMap.enabled = true;
+  camHost.prepend(camR.domElement);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x1c2027); scene.fog = new THREE.Fog(0x1c2027, 9, 26);
+  scene.add(new THREE.HemisphereLight(0xe8eefc, 0x2a2622, 1.1));
+  const sun = new THREE.DirectionalLight(0xfff6e8, 2.6); sun.position.set(3, -4, 6); sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -3, right: 3, top: 3, bottom: -3, near: 0.5, far: 20 });
+  sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.01; scene.add(sun, sun.target);
+  // the floor: 0.5 m checker, as in the camera render
+  const cv = document.createElement("canvas"); cv.width = cv.height = 256; const g = cv.getContext("2d");
+  for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) { g.fillStyle = (i + j) % 2 ? "#575b62" : "#6b7078"; g.fillRect(i * 128, j * 128, 128, 128); }
+  const tex = new THREE.CanvasTexture(cv); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(30, 30); tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8; tex.magFilter = THREE.NearestFilter;
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85 }));
+  floor.receiveShadow = true; scene.add(floor);
+  // the props, the gantry
+  let strap = null;
+  for (const p of D.props) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(2 * p.size[0], 2 * p.size[1], 2 * p.size[2]),
+      new THREE.MeshStandardMaterial({ color: new THREE.Color(p.rgba[0], p.rgba[1], p.rgba[2]), roughness: 0.7, metalness: p.gantry ? 0.4 : 0 }));
+    m.position.set(...p.pos); m.castShadow = m.receiveShadow = true; scene.add(m);
+    if (p.strap) strap = m;
+  }
+  // the robot: simplified meshes in the geom frame, posed from poses.bin
+  const vAll = new Float32Array(ROBOT, 0, D.meshes.reduce((s, m) => s + m.v[1], 0) * 3);
+  const fBase = vAll.byteLength;
+  const parts = D.meshes.map((m) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(vAll.subarray(m.v[0] * 3, (m.v[0] + m.v[1]) * 3), 3));
+    geo.setIndex(new THREE.BufferAttribute(new Uint32Array(ROBOT, fBase + m.f[0] * 12, m.f[1] * 3), 1));
+    geo.computeVertexNormals();
+    const dark = /ankle_roll|wrist|neck_yaw|hip_roll|shoulder_pitch/.test(m.body), headL = /neck_pitch/.test(m.body);
+    const mat = new THREE.MeshStandardMaterial({ color: dark ? 0x3a3f47 : headL ? 0xeceef0 : 0xd2d5da, roughness: dark ? 0.6 : 0.42, metalness: dark ? 0.3 : 0.05, flatShading: true });
+    const mesh = new THREE.Mesh(geo, mat); mesh.castShadow = mesh.receiveShadow = true; scene.add(mesh); return mesh;
+  });
+  // the head camera, and its frustum in the third-person view (layer 1: not in the head camera's own picture)
+  const hc = new THREE.PerspectiveCamera(D.head_camera.fovy, 16 / 9, 0.03, 40);
+  hc.up.set(0, 1, 0);
+  scene.add(hc);
+  const helperCam = new THREE.PerspectiveCamera(D.head_camera.fovy, 16 / 9, 0.05, 0.6);
+  const frustum = new THREE.CameraHelper(helperCam); frustum.layers.set(1); scene.add(helperCam, frustum);
+  frustum.setColors(new THREE.Color(0xf2a541), new THREE.Color(0xf2a541), new THREE.Color(0xf2a541), new THREE.Color(0xf2a541), new THREE.Color(0xf2a541));
+  const camera = new THREE.PerspectiveCamera(42, 1, 0.05, 80); camera.layers.enable(1);
+  camera.position.set(-0.7, -3.0, 1.5);
+  const controls = new OrbitControls(camera, renderer.domElement); controls.target.set(0.9, 0, 0.8); controls.enableDamping = true;
+  controls.addEventListener("start", () => { view3d.follow = false; });
+  window.asimovView = { camera, controls, scene };
+  const v = new THREE.Vector3(), q = new THREE.Quaternion();
+  function size() {
+    const r = host.getBoundingClientRect(); renderer.setSize(r.width, r.height, false); camera.aspect = r.width / r.height; camera.updateProjectionMatrix();
+    renderer.domElement.style.width = "100%"; renderer.domElement.style.height = "100%";
+    const c = camHost.getBoundingClientRect(); camR.setSize(Math.round(c.width), Math.round(c.height), false);
+    camR.domElement.style.width = "100%"; camR.domElement.style.height = "100%";
+    hc.aspect = c.width / c.height; hc.updateProjectionMatrix();
+  }
+  addEventListener("resize", size); size();
+  let fol = new THREE.Vector3(0, 0, 0);
+  draw3d = (t) => {
+    const f = frameAt(t), o = f * SLOT;
+    for (let i = 0; i < NM; i++) { const k = o + i * 7; parts[i].position.set(POSES[k], POSES[k + 1], POSES[k + 2]); parts[i].quaternion.set(POSES[k + 3], POSES[k + 4], POSES[k + 5], POSES[k + 6]); }
+    const k = o + NM * 7;
+    hc.position.set(POSES[k], POSES[k + 1], POSES[k + 2]); hc.quaternion.set(POSES[k + 3], POSES[k + 4], POSES[k + 5], POSES[k + 6]);
+    helperCam.position.copy(hc.position); helperCam.quaternion.copy(hc.quaternion); helperCam.updateMatrixWorld(); frustum.update();
+    if (strap) strap.visible = pinnedAt(t);
+    if (view3d.follow) {            // keep the robot in the middle, the orbit as the user left it
+      const pk = o + pelvisIdx * 7; v.set(POSES[pk], POSES[pk + 1], 0);
+      const d = v.clone().sub(fol); fol.add(d.multiplyScalar(0.1));
+      const off = camera.position.clone().sub(controls.target);
+      controls.target.set(fol.x + 0.9, fol.y, 0.8); camera.position.copy(controls.target).add(off);
+    }
+    controls.update();
+    renderer.render(scene, camera);
+    camR.render(scene, hc);
+  };
+  view3d.ok = true;
+}
+try { await init3d(); }
+catch (e) {
+  console.warn("3D view unavailable, using the pre-rendered videos:", e);
+  $("hint3d").textContent = "pre-rendered (CPU) video of the same trace · the live 3D view needs three.js from cdn.jsdelivr.net";
+  const mk = (host, src) => { const vd = document.createElement("video"); vd.src = src; vd.muted = true; vd.playsInline = true; vd.preload = "auto"; host.prepend(vd); return vd; };
+  const v3 = mk($("view3d"), "third.mp4"), vh = mk($("headcam"), "headcam.mp4");
+  draw3d = (t) => {
+    for (const vd of [v3, vh]) {
+      if (!vd.duration) continue;
+      const want = Math.min(t, vd.duration - 0.01);
+      if (playing && now < T_END) { vd.playbackRate = speed; if (vd.paused) vd.play().catch(() => {}); if (Math.abs(vd.currentTime - want) > 0.25) vd.currentTime = want; }
+      else { if (!vd.paused) vd.pause(); if (Math.abs(vd.currentTime - want) > 0.02) vd.currentTime = want; }
+    }
+  };
+}
+
+// ---------------------------------------------------------------- the loop
+let lastUi = 0;
+function frame(wall) {
+  const dt = Math.min(0.1, (wall - lastWall) / 1000); lastWall = wall;
+  if (playing && !dragging) {
+    now += dt * speed;
+    if (now >= T_END) { now = T_END; if (!holdUntil) holdUntil = wall + 3000; else if (wall > holdUntil) { seek(0); holdUntil = 0; } }
+  }
+  draw3d(now);
+  moments(now);
+  $("clock").innerHTML = `${now.toFixed(3)}<small>s virtual</small>`;
+  $("rec").innerHTML = `<i style="opacity:${(wall / 500 | 0) % 2 ? 1 : 0.3}"></i>CAM 0 · ${now.toFixed(2)} s`;
+  if (wall - lastUi > 50) {
+    lastUi = wall;
+    for (const c of consoles) c.update(now);
+    updateSystem(now, dt);
+    drawTl(now);
+    const st = $("status3d"), f = frameAt(now);
+    st.innerHTML = `<span>gantry</span><span>${pinnedAt(now) ? "holding" : "released"}</span><span>pelvis z</span><span>${(TR.z[f] ?? 0).toFixed(3)} m</span>` +
+      `<span>robot mode</span><span>${modeAt(now) || CMD[cmdState(now)][0]}</span>`;
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+window.demo = { seek, get now() { return now; }, setPlaying, D };
+</script>
+</body>
+</html>
