@@ -316,3 +316,15 @@ Notes:
 - `viz/demo/serve.py` serves the page on 127.0.0.1 only, with the range requests that video
   seeking needs.
 - `film.py` films the page frame by frame in headless Chromium (Playwright), after a title card.
+
+## License
+
+asimov-twin's own code and documents are under the BSD 3-Clause License ([LICENSE](LICENSE)).
+
+Nothing of Menlo's is in this repository:
+- **Hardware files and MuJoCo model:** `scripts/fetch-asimov-1.sh` fetches them from
+  [menloresearch/asimov-1](https://github.com/menloresearch/asimov-1) into `external/`. There they
+  stay under their own licenses: CERN-OHL-S-2.0 for the hardware, GPL-2.0 for the software.
+- **The ENCOS motor documents** stay in `external/encos/` too.
+- **Menlo's OS images and firmware** are available only on request and are never part of this
+  repository or its history. Facts learned from them are stated in our own words.
