@@ -152,3 +152,28 @@ def test_wakes_when_a_queued_reply_is_due():
     assert w.queue and wake == min(int(f["t"]) for f in w.queue) < 200_000 + MS
     _, wake = w.on_step(wake, 2 * MS, [])
     assert w.queue == [] and wake == 3 * MS  # nothing queued: the next physics tick
+
+
+def test_a_restored_world_goes_on_exactly_as_the_one_that_saved(tmp_path):
+    """on_snapshot, then World.restore into a fresh world with the same options: the steps after
+    it give the same outputs, and at the stop the same trace (its hash too), as going on would."""
+    def run(w, t0, t1, frames_at=()):
+        outs = []
+        for k in range(t0, t1):
+            t_prev, t = k * MS, (k + 1) * MS
+            outs.append(w.on_step(t_prev, t, mit_frames(t_prev) if k in frames_at else []))
+        return outs
+
+    cmds = range(0, 400, 5)  # the standing pose, every 5 ms; released at 100 ms
+    a = quiet(release_at_ns=100 * MS)
+    a.on_hello({"type": "hello", "t": 0})
+    run(a, 0, 200, cmds)
+    a.on_snapshot(200 * MS, str(tmp_path / "world.snap"))
+    after_a = run(a, 200, 400, cmds)
+    b = World.restore(str(tmp_path / "world.snap"), quiet(release_at_ns=100 * MS))
+    assert b.on_hello({"type": "hello", "t": 200 * MS}) == 201 * MS
+    after_b = run(b, 200, 400, cmds)
+    assert after_b == after_a
+    assert b.bridge.sim.trace.getvalue() == a.bridge.sim.trace.getvalue()
+    assert b.bridge.sim.trace_hash.hexdigest() == a.bridge.sim.trace_hash.hexdigest()
+    assert b.bridge.sim.released_ns == 100 * MS

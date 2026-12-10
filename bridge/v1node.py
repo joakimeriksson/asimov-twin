@@ -25,6 +25,12 @@ All of that is `bridge.cosim.Bridge`'s logic (ENCOS decoding, the motor map, the
 pushes, the trace and summary); this module only maps it onto v1. At `stop` it writes the
 same outputs as `python -m bridge` (trace.csv, can.ndjson, summary.json) to `--out`.
 
+Snapshots (agent-sim-protocol's `cosim-kernel --snapshot-at MS` / `--restore DIR`): the kernel's
+`snapshot` pickles the whole world (`World.on_snapshot`; MuJoCo's data as its integration state,
+the model left out); a run with `--restore` starts this node with COSIM_RESTORE set, and it goes
+on from that file in a world made with the same options (`World.restore`), writing its outputs
+to this run's `--out`.
+
 `--end-after-silence-ms MS`: once the board has commanded the motors, MS of virtual time with
 no command ends the world's run there: physics stops, `t_end_ns` stays, and later steps are
 answered with nothing. A controller that exits (the stand-still's last step powers the board
@@ -35,12 +41,17 @@ letting the motors time out and the robot fall while the kernel runs to its `unt
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
+import pickle
 import sys
 from pathlib import Path
 from types import ModuleType
+
+import mujoco
+import numpy as np
 
 from .cosim import Bridge, Options
 from .robot import BUS_BMS, MOTOR_BUSES
@@ -125,9 +136,13 @@ class World:
         self.summary: dict | None = None
         self.v1_steps = 0
         self.late_inputs = 0
+        self.restored = False
 
     def on_hello(self, msg: dict) -> int:
         t = int(msg.get("t", 0))
+        if self.restored:
+            # the snapshot's hello, at its t: the world goes on as it was (the kernel keeps its wake)
+            return t + PHYSICS_NS
         self.bridge.hello = {"node": msg.get("name"), "id": msg.get("id"), "t": t, "imu": True}
         self.bridge.t = t
         self.bridge.sim.t_ns = t
@@ -171,6 +186,39 @@ class World:
             wake = min(wake, max(t + 1, min(int(f["t"]) for f in self.queue)))
         return out, wake
 
+    def on_snapshot(self, t: int, path: str) -> None:
+        """The kernel's snapshot (cosim-kernel --snapshot-at): the whole world, pickled. MuJoCo's
+        model is not in it (`restore` loads it again, as the options build it); its data goes as
+        MuJoCo's integration state (mj_getState: all that mj_step reads, exactly)."""
+        sim = self.bridge.sim
+        spec = mujoco.mjtState.mjSTATE_INTEGRATION
+        state = np.empty(mujoco.mj_stateSize(sim.model, spec))
+        mujoco.mj_getState(sim.model, sim.data, state, spec)
+        trace_hash, sim.trace_hash = sim.trace_hash, None  # a hash object does not pickle: made again from the trace
+        try:
+            with open(path + ".part", "wb") as f:
+                _Pickler(f, sim, state, self.log).dump(self)
+        finally:
+            sim.trace_hash = trace_hash
+        os.replace(path + ".part", path)
+        print(f"v1node: snapshot at {t / 1e9:.3f} s -> {path}", file=self.log)
+
+    @classmethod
+    def restore(cls, path: str, fresh: "World") -> "World":
+        """The world saved by `on_snapshot`, into `fresh`'s MuJoCo model (a world made with the
+        same options: the model and its linkages come from them)."""
+        sim = fresh.bridge.sim
+        with open(path, "rb") as f:
+            world = _Unpickler(f, sim, fresh.log).load()
+        ws = world.bridge.sim
+        ws.trace_hash = hashlib.sha256(ws.trace.getvalue().encode())
+        ws.on_step = sim.on_step
+        # where this run writes its outputs is this run's (the rest is the snapshot's)
+        world.log, world.out_dir = fresh.log, fresh.out_dir
+        world.restored = True
+        print(f"v1node: restored {path} at {ws.t_ns / 1e9:.3f} s", file=world.log)
+        return world
+
     def on_stop(self, t: int, reason: str) -> None:
         summary = self.bridge.summary()
         summary["v1"] = {"kernel_stop_ns": t, "reason": reason, "steps": self.v1_steps, "ended_ns": self.ended_ns,
@@ -180,6 +228,45 @@ class World:
             (self.out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
         self.summary = summary
         print(json.dumps(summary, indent=2), file=self.log)
+
+
+class _Pickler(pickle.Pickler):
+    """The world without what cannot (or need not) be pickled: MuJoCo's model (loaded again),
+    its data (as the integration state), the log stream."""
+
+    def __init__(self, f, sim, state, log):
+        super().__init__(f, protocol=pickle.HIGHEST_PROTOCOL)
+        self.sim, self.state, self.log = sim, state, log
+
+    def persistent_id(self, obj):
+        if obj is self.sim.model:
+            return ("model",)
+        if obj is self.sim.data:
+            return ("data", self.state)
+        if obj is self.log or obj is sys.stderr or obj is sys.stdout:
+            return ("log",)
+        return None
+
+
+class _Unpickler(pickle.Unpickler):
+    def __init__(self, f, sim, log):
+        super().__init__(f)
+        self.sim, self.log = sim, log
+
+    def persistent_load(self, pid):
+        if pid[0] == "model":
+            return self.sim.model
+        if pid[0] == "data":
+            m, d, spec = self.sim.model, self.sim.data, mujoco.mjtState.mjSTATE_INTEGRATION
+            mujoco.mj_setState(m, d, pid[1], spec)
+            # the derived quantities (sensors, contacts) of that state; mj_forward leaves the
+            # integration state as it was (set again all the same)
+            mujoco.mj_forward(m, d)
+            mujoco.mj_setState(m, d, pid[1], spec)
+            return d
+        if pid[0] == "log":
+            return self.log
+        raise pickle.UnpicklingError(f"unknown persistent id {pid!r}")
 
 
 def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, argparse.Namespace]:
@@ -204,6 +291,9 @@ def main(argv: list[str] | None = None) -> int:
     node = load_node_module(mine.cosim_tools)
     silence = None if mine.end_after_silence_ms is None else int(round(mine.end_after_silence_ms * 1e6))
     world = World(options(a), a.out, silence)
+    # a kernel run with --restore: go on from this node's snapshot (made with the same options)
+    if os.environ.get("COSIM_RESTORE"):
+        world = World.restore(os.environ["COSIM_RESTORE"], world)
     if a.viewer:
         attach_viewer(world.bridge.sim)
     node.serve(world, mine.lockstep)
