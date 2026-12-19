@@ -43,7 +43,7 @@
   .lede { max-width: 34ch; margin: 26px 0 0; font-size: clamp(1.25rem, 2.3vw, 1.75rem); line-height: 1.3; font-stretch: 92%; font-weight: 500; }
 
   .film { margin: 36px 0 0; }
-  .film video { display: block; width: 100%; height: auto; background: #000; border-radius: 6px; }
+  .film img, .film iframe { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #000; border-radius: 6px; border: 0; }
   .film figcaption { margin-top: 10px; color: var(--steel); font-size: 0.9375rem; }
 
   section { padding: clamp(56px, 8vw, 104px) 0 0; }
@@ -65,7 +65,7 @@
   .clock p { margin: 18px 0 0; color: var(--steel); font-size: 0.9375rem; max-width: 74ch; }
 
   .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(28px, 5vw, 72px); align-items: start; }
-  .split video { width: 100%; height: auto; display: block; border-radius: 6px; background: #3a3f47; }
+  .split img { width: 100%; height: auto; display: block; border-radius: 6px; background: #3a3f47; }
 
   /* what happens in a run: a real sequence, so it is numbered */
   ol.run { list-style: none; counter-reset: step; padding: 0; margin: 8px 0 0; max-width: var(--measure); }
@@ -103,8 +103,8 @@
   <h1>asimov<span class="dash">-</span>twin</h1>
   <p class="lede">The Asimov 1 humanoid with both of its computers emulated and its body simulated, all on one virtual clock.</p>
   <figure class="film">
-    <video controls playsinline preload="metadata" poster="media/poster.jpg" src="media/asimov-twin-commercial.mp4"></video>
-    <figcaption>41 seconds of a recorded run: the vendor firmware boots on the emulated boards, the gantry lets go, and the robot balances and walks in MuJoCo.</figcaption>
+    <img src="media/poster.jpg" width="1600" height="900" alt="The simulated Asimov 1 walking among boxes, with the words Open source, open design">
+    <figcaption>From a 41-second film of a recorded run: the vendor firmware boots on the emulated boards, the gantry lets go, and the robot balances and walks in MuJoCo. The film is coming to YouTube.</figcaption>
   </figure>
 </header>
 
@@ -134,7 +134,7 @@
       </ol>
     </div>
     <div>
-      <video src="media/turntable.mp4" autoplay muted loop playsinline aria-label="The simulated Asimov 1 turning on the spot, painted in the orange colourway"></video>
+      <img src="media/robot.jpg" width="720" height="540" alt="The simulated Asimov 1 in the orange colourway, standing on a checkered floor">
       <div class="numbers">
         <div><strong>639,783</strong><span>lock-step rounds in the film's run</span></div>
         <div><strong>3</strong><span>nodes on one clock</span></div>
