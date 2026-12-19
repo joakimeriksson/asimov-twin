@@ -1,4 +1,6 @@
-# asimsim: the Asimov 1 humanoid, emulated
+# asimov-twin: the Asimov 1 humanoid, emulated
+
+Site: [joakimeriksson.github.io/asimov-twin](https://joakimeriksson.github.io/asimov-twin/) (from `docs/`).
 
 Status: phase 0 (planning) done, waiting for review. Phase 6 (the MuJoCo
 bridge, below) runs against a fake emulator client; see
@@ -274,8 +276,12 @@ run it live. Everything on the page comes from the run's records:
 
 - **World:** the robot in 3D (three.js, orbitable), posed from the world's `trace.csv` at 100 Hz.
   `viz/demo/build.py` runs forward kinematics on the model for every row and writes each visual
-  mesh's world pose (`poses.bin`) and the model's meshes, simplified to 4 mm (`robot.bin`).
+  mesh's world pose (`poses.bin`) and the model's meshes, simplified to 0.8 mm (`robot.bin`).
   The gantry's strap shows while the pelvis is pinned.
+- **Paint:** `viz/demo/livery.py` colours the robot like the orange Asimov 1 in Asimov's public
+  renders (`livery.bin`, one colour per triangle). It cuts each paint line into the mesh first, so
+  the colour edges follow their curves. Both renderers shade the robot smoothly: each corner of a
+  triangle takes the mean normal of the faces around it, except across a sharp edge.
 - **Head camera:** the same scene drawn from a camera on the head. Menlo's model has no camera.
   The README says only "2MP monocular camera", so the placement is assumed (`viz/demo/scene.py`):
   - on `neck_pitch_link`, so it turns with the neck;

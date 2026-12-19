@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>asimov-twin: the Asimov 1 humanoid, emulated and simulated</title>
+<meta name="description" content="Both of the Asimov 1 humanoid's computers emulated instruction by instruction, its body simulated in MuJoCo, all on one virtual clock. Open source.">
+<meta property="og:title" content="asimov-twin">
+<meta property="og:description" content="The Asimov 1 humanoid: both computers emulated, the body simulated, one virtual clock.">
+<meta property="og:image" content="media/poster.jpg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --studio: #e4e5e7;      /* the grey of Asimov's product renders */
+    --paper: #f1f2f3;
+    --ink: #17181b;         /* the robot's glossy black */
+    --steel: #6b7079;
+    --rule: #c5c8cd;
+    --orange: #e2560f;      /* Asimov orange, darkened enough for text on grey */
+    --orange-hi: #f26a1f;
+    --measure: 66ch;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--studio); color: var(--ink);
+    font: 400 1.0625rem/1.6 "Archivo", system-ui, sans-serif; font-stretch: 100%;
+  }
+  a { color: inherit; text-decoration-color: var(--orange); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+  a:hover { color: var(--orange); }
+  :focus-visible { outline: 3px solid var(--orange); outline-offset: 3px; border-radius: 2px; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 clamp(20px, 4vw, 48px); }
+
+  /* hero: the name, as wide and heavy as the robot's chest plate */
+  header.wrap { padding-top: clamp(40px, 7vw, 88px); padding-bottom: 28px; }
+  h1 {
+    margin: 0; font-weight: 900; font-stretch: 125%; letter-spacing: -0.02em;
+    font-size: clamp(3.2rem, 11.5vw, 9.6rem); line-height: 0.88;
+  }
+  h1 .dash { color: var(--orange); }
+  .lede { max-width: 34ch; margin: 26px 0 0; font-size: clamp(1.25rem, 2.3vw, 1.75rem); line-height: 1.3; font-stretch: 92%; font-weight: 500; }
+
+  .film { margin: 36px 0 0; }
+  .film video { display: block; width: 100%; height: auto; background: #000; border-radius: 6px; }
+  .film figcaption { margin-top: 10px; color: var(--steel); font-size: 0.9375rem; }
+
+  section { padding: clamp(56px, 8vw, 104px) 0 0; }
+  h2 { margin: 0 0 18px; font-weight: 800; font-stretch: 112%; font-size: clamp(1.75rem, 3.4vw, 2.6rem); line-height: 1.05; letter-spacing: -0.01em; }
+  p { max-width: var(--measure); margin: 0 0 1em; }
+
+  /* the lock-step diagram: the page's one moving part */
+  .clock { margin-top: 34px; background: var(--paper); border-radius: 6px; padding: clamp(16px, 3vw, 32px); }
+  .clock svg { display: block; width: 100%; height: auto; }
+  .clock .lane-name { font: 700 15px "Archivo"; font-stretch: 100%; fill: var(--ink); }
+  .clock .lane-sub { font: 400 12.5px "Archivo"; fill: var(--steel); }
+  .clock .slice { fill: #dfe1e4; }
+  .clock .slice.done { fill: #c9ccd1; }
+  .clock .msg { stroke: var(--orange); stroke-width: 2; fill: none; }
+  .clock .msg-head { fill: var(--orange); }
+  .clock .tick { font: 400 11.5px "JetBrains Mono", monospace; fill: var(--steel); }
+  .clock .now { fill: var(--orange); opacity: 0.16; }
+  .clock .now-line { stroke: var(--orange); stroke-width: 2; }
+  .clock p { margin: 18px 0 0; color: var(--steel); font-size: 0.9375rem; max-width: 74ch; }
+
+  .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(28px, 5vw, 72px); align-items: start; }
+  .split video { width: 100%; height: auto; display: block; border-radius: 6px; background: #3a3f47; }
+
+  /* what happens in a run: a real sequence, so it is numbered */
+  ol.run { list-style: none; counter-reset: step; padding: 0; margin: 8px 0 0; max-width: var(--measure); }
+  ol.run li { counter-increment: step; display: grid; grid-template-columns: 3.2rem 1fr; padding: 14px 0; border-top: 1px solid var(--rule); }
+  ol.run li::before { content: counter(step); font-weight: 800; font-stretch: 125%; color: var(--orange); font-size: 1.25rem; line-height: 1.3; }
+  ol.run li b { font-weight: 700; }
+
+  .numbers { display: flex; flex-wrap: wrap; gap: 14px 48px; margin: 26px 0 0; }
+  .numbers div { min-width: 12ch; }
+  .numbers strong { display: block; font-weight: 900; font-stretch: 125%; font-size: clamp(2rem, 4.4vw, 3.2rem); line-height: 1; }
+  .numbers span { color: var(--steel); font-size: 0.9375rem; }
+
+  pre { margin: 18px 0 0; max-width: 100%; overflow-x: auto; background: var(--ink); color: #e9eaec; border-radius: 6px; padding: 18px 20px; font: 400 0.875rem/1.65 "JetBrains Mono", monospace; }
+  pre .c { color: #8d939c; }
+  code { font-family: "JetBrains Mono", monospace; font-size: 0.9em; }
+
+  dl.parts { margin: 8px 0 0; max-width: 820px; }
+  dl.parts div { display: grid; grid-template-columns: minmax(170px, 15rem) 1fr; gap: 4px 24px; padding: 16px 0; border-top: 1px solid var(--rule); }
+  dl.parts dt { font-weight: 700; font-stretch: 108%; }
+  dl.parts dd { margin: 0; }
+  dl.parts dd small { display: block; color: var(--steel); font-size: 0.875rem; margin-top: 2px; }
+
+  footer.wrap { margin-top: clamp(64px, 9vw, 120px); padding-top: 28px; padding-bottom: 48px; border-top: 1px solid var(--rule); color: var(--steel); font-size: 0.9375rem; }
+  footer p { max-width: 80ch; }
+
+  @media (max-width: 760px) {
+    .split { grid-template-columns: 1fr; }
+    dl.parts div { grid-template-columns: 1fr; }
+    .clock .lane-sub { display: none; }
+  }
+</style>
+</head>
+<body>
+<header class="wrap">
+  <h1>asimov<span class="dash">-</span>twin</h1>
+  <p class="lede">The Asimov 1 humanoid with both of its computers emulated and its body simulated, all on one virtual clock.</p>
+  <figure class="film">
+    <video controls playsinline preload="metadata" poster="media/poster.jpg" src="media/asimov-twin-commercial.mp4"></video>
+    <figcaption>41 seconds of a recorded run: the vendor firmware boots on the emulated boards, the gantry lets go, and the robot balances and walks in MuJoCo.</figcaption>
+  </figure>
+</header>
+
+<main class="wrap">
+  <section id="what">
+    <h2>Nothing here is real hardware</h2>
+    <p>Asimov 1 has two computers: a Raspberry Pi 5 in the head and a Radxa CM5 on the motion control board in the torso. asimov-twin runs both of them in <a href="https://github.com/joakimeriksson/sbc-emu">sbc-emu</a>, an emulator that executes their real Linux images instruction by instruction, with the chips around them: Ethernet, six CAN controllers, the IMU.</p>
+    <p>The 25 motors and the body are a MuJoCo simulation of Asimov's published model. A lock-step kernel from <a href="https://github.com/joakimeriksson/agent-sim-protocol">agent-sim-protocol</a> owns the clock. Every node advances one slice of virtual time, reports what it sent, and waits for the others.</p>
+
+    <figure class="clock" aria-labelledby="clock-cap">
+      <svg id="lockstep" viewBox="0 0 1000 300" role="img" aria-label="Timing diagram: three lanes, head computer, motion board and world, advance through 100 microsecond slices together; frames sent in one slice arrive at the start of the next.">
+        <!-- drawn by the script below -->
+      </svg>
+      <p id="clock-cap">One virtual clock. The head, the motion board and the world each run a 100 µs slice, then stop. Frames sent during a slice, Ethernet between the boards and CAN and IMU between the board and the world, are delivered at the start of the next. Because nothing depends on how fast the host machine is, two runs give byte-identical results.</p>
+    </figure>
+  </section>
+
+  <section id="run" class="split">
+    <div>
+      <h2>What happens in a run</h2>
+      <ol class="run">
+        <li><span><b>Both boards boot Linux</b>, the vendor's own images, on emulated Arm cores.</span></li>
+        <li><span><b>The motion board's firmware</b> brings up its CAN buses, finds all 25 motors and passes its self-test.</span></li>
+        <li><span><b>The head connects</b> over emulated Ethernet, and a Python SDK script asks the robot to stand and balance.</span></li>
+        <li><span><b>The gantry lets go.</b> The firmware's balance policy holds the robot up, reading the simulated IMU every step.</span></li>
+        <li><span><b>The robot walks</b>, steered by the SDK, while the head's camera view is rendered from its pose.</span></li>
+      </ol>
+    </div>
+    <div>
+      <video src="media/turntable.mp4" autoplay muted loop playsinline aria-label="The simulated Asimov 1 turning on the spot, painted in the orange colourway"></video>
+      <div class="numbers">
+        <div><strong>639,783</strong><span>lock-step rounds in the film's run</span></div>
+        <div><strong>3</strong><span>nodes on one clock</span></div>
+        <div><strong>0</strong><span>differences between repeated runs</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="try">
+    <h2>Run it yourself</h2>
+    <p>You need a checkout of sbc-emu next to this repository. The stand-still runs use our own small controller and need nothing from the vendor. Running the vendor firmware needs its OS images, which Menlo provides on request; they are never part of these repositories.</p>
+<pre><span class="c"># fetch the robot's published hardware files and MuJoCo model</span>
+MESHES=1 sh scripts/fetch-asimov-1.sh
+
+<span class="c"># the motion board alone, holding the robot up with our controller</span>
+SBC_EMU=../sbc-emu scripts/run-standstill.sh
+
+<span class="c"># both boards and the world under the lock-step kernel</span>
+SBC_EMU=../sbc-emu OUT=out/demo-both sh scripts/run-both-lockstep.sh
+
+<span class="c"># replay the run in the browser: 3D view, consoles, wires, timeline</span>
+sh viz/demo/run-demo.sh out/demo-both</pre>
+    <p style="margin-top:18px">A run is computed about ten times slower than real time on a laptop. The demo page replays it at real speed, with the robot in 3D, both serial consoles and every wire's traffic.</p>
+  </section>
+
+  <section id="parts">
+    <h2>The parts, all open</h2>
+    <dl class="parts">
+      <div><dt><a href="https://github.com/joakimeriksson/asimov-twin">asimov-twin</a></dt><dd>This project: the MuJoCo bridge, the motor models, the run scripts and the demo.<small>BSD 3-Clause</small></dd></div>
+      <div><dt><a href="https://github.com/joakimeriksson/sbc-emu">sbc-emu</a></dt><dd>The board emulator: Raspberry Pi 5 and Rockchip RK3588 machines that boot unmodified Linux.</dd></div>
+      <div><dt><a href="https://github.com/joakimeriksson/agent-sim-protocol">agent-sim-protocol</a></dt><dd>The lock-step protocol and kernel that keeps emulators and simulators on one clock.</dd></div>
+      <div><dt><a href="https://github.com/menloresearch/asimov-1">asimov-1</a></dt><dd>Menlo Research's open design of the robot: schematics, mechanical files and the MuJoCo model.<small>CERN-OHL-S-2.0 hardware, GPL-2.0 software</small></dd></div>
+      <div><dt><a href="https://mujoco.org">MuJoCo</a></dt><dd>The physics engine that simulates the body, at 1 kHz.</dd></div>
+    </dl>
+  </section>
+</main>
+
+<footer class="wrap">
+  <p>asimov-twin is an independent project. It is not affiliated with or endorsed by Menlo Research; Asimov 1 is their robot, and the name only says which hardware is emulated.</p>
+</footer>
+
+<script>
+// The lock-step diagram: lanes, 100 µs slices, frames crossing a slice boundary, and a cursor
+// that steps one slice at a time (still, at the end, when reduced motion is asked for).
+(() => {
+  const svg = document.getElementById("lockstep"), NS = "http://www.w3.org/2000/svg";
+  const el = (n, a, p = svg) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); p.appendChild(e); return e; };
+  const lanes = [["Head", "Raspberry Pi 5, emulated"], ["Motion board", "Radxa CM5, emulated"], ["World", "MuJoCo, 25 motors, IMU"]];
+  const X0 = 190, N = 8, SW = (1000 - X0 - 10) / N, Y0 = 30, LH = 76, BH = 34;
+  const laneY = (i) => Y0 + i * LH;
+  for (let k = 0; k <= N; k++) {
+    if (k < N) el("text", { x: X0 + k * SW + SW / 2, y: 18, "text-anchor": "middle", class: "tick" }).textContent = `${k * 100} µs`;
+  }
+  const slices = [];
+  lanes.forEach(([name, sub], i) => {
+    const y = laneY(i);
+    el("text", { x: 0, y: y + 15, class: "lane-name" }).textContent = name;
+    el("text", { x: 0, y: y + 33, class: "lane-sub" }).textContent = sub;
+    for (let k = 0; k < N; k++) slices.push([k, el("rect", { x: X0 + k * SW + 2, y, width: SW - 4, height: BH, rx: 3, class: "slice" })]);
+  });
+  // frames: [from lane, to lane, sent in slice]; each arrives at the start of the next slice
+  const msgs = [[0, 1, 0], [1, 2, 1], [2, 1, 2], [1, 0, 3], [1, 2, 4], [2, 1, 5], [0, 1, 6]];
+  const arrows = msgs.map(([a, b, k]) => {
+    const x1 = X0 + k * SW + SW * 0.55, x2 = X0 + (k + 1) * SW + 4;
+    const y1 = laneY(a) + (b > a ? BH : 0), y2 = laneY(b) + (b > a ? 0 : BH);
+    const g = el("g", { opacity: 0.25 });
+    el("path", { d: `M${x1},${y1} C${x1},${(y1 + y2) / 2} ${x2},${(y1 + y2) / 2} ${x2},${y2}`, class: "msg" }, g);
+    const d = b > a ? -1 : 1;
+    el("path", { d: `M${x2},${y2} l-5,${8 * d} l10,0 z`, class: "msg-head" }, g);
+    return [k, g];
+  });
+  const H = laneY(lanes.length - 1) + BH + 10;
+  svg.setAttribute("viewBox", `0 0 1000 ${H + 4}`);
+  const now = el("rect", { x: X0, y: 24, width: SW, height: H - 24, class: "now" });
+  const line = el("line", { x1: X0 + SW, x2: X0 + SW, y1: 24, y2: H, class: "now-line" });
+  const show = (k) => {
+    now.setAttribute("x", X0 + k * SW); line.setAttribute("x1", X0 + (k + 1) * SW); line.setAttribute("x2", X0 + (k + 1) * SW);
+    slices.forEach(([j, r]) => r.setAttribute("class", j <= k ? "slice done" : "slice"));
+    arrows.forEach(([j, g]) => g.setAttribute("opacity", j < k ? 1 : j === k ? 0.55 : 0.18));
+  };
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { show(N - 1); return; }
+  let k = 0, timer = null;
+  const tick = () => { show(k); k = (k + 1) % N; };
+  const io = new IntersectionObserver(([e]) => {
+    if (e.isIntersecting && !timer) { tick(); timer = setInterval(tick, 700); }
+    else if (!e.isIntersecting && timer) { clearInterval(timer); timer = null; }
+  });
+  io.observe(svg);
+})();
+</script>
+</body>
+</html>
