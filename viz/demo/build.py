@@ -11,6 +11,7 @@ scripts/run-both-lockstep.sh writes them). DEST gets everything the page needs:
   100 ms, the motor command state per 100 ms, key moments, pelvis height, the props and the
   head camera of the render scene (viz/demo/scene.py), the mesh table;
 - robot.bin: the model's visual meshes, simplified (float32 vertices, then uint32 triangles);
+- livery.bin: one sRGB colour per robot.bin triangle, the orange Asimov 1 look (livery.py);
 - poses.bin: per trace row (100 Hz), every visual mesh's world pose and the head camera's
   (float32 x, y, z, qx, qy, qz, qw), forward kinematics of the trace on the render model.
 
@@ -171,7 +172,7 @@ def main() -> None:
     ap.add_argument("--moments", type=Path, help="extra key-moment patterns (JSON list)")
     ap.add_argument("--title", default="ASIMOV 1 · two emulated computers + MuJoCo, one virtual clock")
     ap.add_argument("--three", type=Path, help="a local three.js package (its build/ and examples/jsm/controls/) to copy next to the page; else the page loads it from cdn.jsdelivr.net")
-    ap.add_argument("--cell", type=float, default=0.004, help="mesh simplification cell, m (default 4 mm)")
+    ap.add_argument("--cell", type=float, default=0.0008, help="mesh simplification cell, m (default 0.8 mm: fine enough for smooth shading)")
     a = ap.parse_args()
     run_dir = a.run_out / "run"
     summary = json.load(open(a.run_out / "summary.json"))
@@ -250,7 +251,7 @@ def main() -> None:
             fh.write(f.astype("<u4").tobytes())
             t["f"] = [foff, len(f)]
             foff += len(f)
-    print(f"meshes: {len(ms)}, {voff} vertices, {foff} triangles (cell {a.cell * 1000:.0f} mm); "
+    print(f"meshes: {len(ms)}, {voff} vertices, {foff} triangles (cell {a.cell * 1000:.1f} mm); "
           f"poses: {len(tt)} rows x {len(ms) + 1}", file=sys.stderr)
 
     # --- the time span, the bins
@@ -322,6 +323,8 @@ def main() -> None:
     except OSError:
         pass
     (a.dest / "data.json").write_text(json.dumps(data, separators=(",", ":"), ensure_ascii=False))
+    from livery import livery
+    livery(a.dest).tofile(a.dest / "livery.bin")
     shutil.copy(HERE / "index.html", a.dest / "index.html")
     if a.three:
         dst = a.dest / "three"
