@@ -278,6 +278,23 @@ run it live. Everything on the page comes from the run's records:
   `viz/demo/build.py` runs forward kinematics on the model for every row and writes each visual
   mesh's world pose (`poses.bin`) and the model's meshes, simplified to 0.8 mm (`robot.bin`).
   The gantry's strap shows while the pelvis is pinned.
+- **Room:** the robot stands in a furnished open-plan room, 10 × 7.8 m (`viz/demo/scene.py`):
+  - the layout:
+    - garden doors ahead of it;
+    - a living area with a sofa, a coffee table, an armchair, a floor lamp and a bookshelf;
+    - a dining table with six chairs, and a kitchen;
+    - a workbench, a door and a sideboard behind the gantry.
+  - The furniture stands clear of the recorded runs' paths: the walk-around goes from the gantry
+    to the dining table, past the coffee table.
+  - Light:
+    - the sun comes in only through the windows, so the walls and the ceiling cast shadows;
+    - the lamps add warm light;
+    - the floor is darkened under the furniture and along the walls.
+  - Walls and the ceiling disappear while the camera is outside them, so an orbit from outside
+    looks in.
+  - The CPU renderer gives the sun a shadow map: the furniture once, the robot every frame.
+  - `python viz/demo/scene.py DEST` puts the current room into an existing build, without
+    redoing the forward kinematics.
 - **Paint:** `viz/demo/livery.py` colours the robot like the orange Asimov 1 in Asimov's public
   renders (`livery.bin`, one colour per triangle). It cuts each paint line into the mesh first, so
   the colour edges follow their curves. Both renderers shade the robot smoothly: each corner of a
@@ -289,8 +306,8 @@ run it live. Everything on the page comes from the run's records:
   - looking straight ahead, level at neck pitch 0;
   - 55° vertical field of view.
 
-  The boxes, the wall with a checkerboard and the gantry frame are only in the render scene. The
-  physics of a run never sees them.
+  The room, its furniture and the gantry frame are only in the render scene. The physics of a
+  run never sees them: the robot walks on MuJoCo's flat floor.
 - **Consoles:** both boards' serial consoles, rebuilt from the kernel's `serial` events. Each line
   appears at its virtual time. A prompt that waits for its command shows the prompt first.
 - **System:**
@@ -315,7 +332,7 @@ Notes:
 - `--moments FILE.json` adds patterns, for example a firmware's own mode lines
   (`{"regex": "...", "label": "...", "mode": "{1}"}`; see `build.py`).
 - three.js comes from cdn.jsdelivr.net. `THREE=path/to/three` copies a local package next to the
-  page.
+  page (`build/`, and the orbit controls and room environment from `examples/jsm/`).
 - Without three.js the page shows `third.mp4` and `headcam.mp4`. `viz/demo/render.py` draws them
   with a small CPU rasterizer (`softrender.py`), because MuJoCo's offscreen renderer needs a
   CoreGraphics connection, which sandboxes and SSH sessions lack.

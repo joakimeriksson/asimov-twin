@@ -8,8 +8,8 @@ scripts/run-both-lockstep.sh writes them). DEST gets everything the page needs:
 
 - index.html (a copy of viz/demo/index.html);
 - data.json: run facts, both consoles with the virtual time of every line, traffic per wire per
-  100 ms, the motor command state per 100 ms, key moments, pelvis height, the props and the
-  head camera of the render scene (viz/demo/scene.py), the mesh table;
+  100 ms, the motor command state per 100 ms, key moments, pelvis height, the props, the room
+  (floor, sun, lamps) and the head camera of the render scene (viz/demo/scene.py), the mesh table;
 - robot.bin: the model's visual meshes, simplified (float32 vertices, then uint32 triangles);
 - livery.bin: one sRGB colour per robot.bin triangle, the orange Asimov 1 look (livery.py);
 - poses.bin: per trace row (100 Hz), every visual mesh's world pose and the head camera's
@@ -38,7 +38,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 sys.path.insert(0, str(HERE))
 from bridge.robot import MOTORS  # noqa: E402
-from scene import HEAD_CAMERA, build_model, props  # noqa: E402
+from scene import HEAD_CAMERA, build_model, props, room  # noqa: E402
 
 BIN_NS = 100_000_000          # traffic and mode bins: 100 ms
 LINE_MAX = 180                # console lines are cut here (a pasted script can be kilobytes)
@@ -171,7 +171,7 @@ def main() -> None:
     ap.add_argument("dest", type=Path)
     ap.add_argument("--moments", type=Path, help="extra key-moment patterns (JSON list)")
     ap.add_argument("--title", default="ASIMOV 1 · two emulated computers + MuJoCo, one virtual clock")
-    ap.add_argument("--three", type=Path, help="a local three.js package (its build/ and examples/jsm/controls/) to copy next to the page; else the page loads it from cdn.jsdelivr.net")
+    ap.add_argument("--three", type=Path, help="a local three.js package (its build/, examples/jsm/controls/ and examples/jsm/environments/) to copy next to the page; else the page loads it from cdn.jsdelivr.net")
     ap.add_argument("--cell", type=float, default=0.0008, help="mesh simplification cell, m (default 0.8 mm: fine enough for smooth shading)")
     a = ap.parse_args()
     run_dir = a.run_out / "run"
@@ -314,6 +314,7 @@ def main() -> None:
                   "z": [round(x, 4) for x in z], "pinned_until": next((tt[i] / 1e9 for i, p in enumerate(pinned) if not p), None)},
         "meshes": table,
         "props": props(),
+        "room": room(),
         "head_camera": HEAD_CAMERA,
     }
     try:
@@ -333,7 +334,8 @@ def main() -> None:
         for f in (a.three / "build").glob("three*.js"):
             if not f.name.endswith(".min.js") and "webgpu" not in f.name and "tsl" not in f.name:
                 shutil.copy(f, dst / "build" / f.name)
-        shutil.copytree(a.three / "examples/jsm/controls", dst / "examples/jsm/controls")
+        for sub in ("controls", "environments"):
+            shutil.copytree(a.three / "examples/jsm" / sub, dst / "examples/jsm" / sub)
     print(f"{a.dest}: {t_end / 1e9:.1f} s, {sum(len(v) for v in con.values())} console lines, {len(moments)} moments", file=sys.stderr)
 
 
