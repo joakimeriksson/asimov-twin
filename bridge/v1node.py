@@ -31,6 +31,20 @@ the model left out); a run with `--restore` starts this node with COSIM_RESTORE 
 on from that file in a world made with the same options (`World.restore`), writing its outputs
 to this run's `--out`.
 
+`--duck X,Y,YAW`: Pollen Robotics' Microduck in the same world (`bridge.duck`, from a duck-sim
+checkout: `--duck-sim DIR`, else $DUCK_SIM, else ../duck-sim), seated at (X, Y) on the floor
+facing YAW (rad). The node then also declares the duck's servo bus as port `duck_bus` (kind
+serial: wire it to `sbc-emu --board microduck --dynamixel lockstep`'s `dynamixel` at 1 Mbaud) and
+the signals out `duck_head_imu`, `duck_tof` (wire them to that board's `head_imu` and `tof`) and
+`duck_pose`; at `stop` it writes `duck-trace.csv` beside Asimov's trace.
+
+Two runs, one world (`bridge.peer`): `--duck-ghost` makes this Asimov's world in a run of its own
+(no duck ports: the duck is the other run's, set from its state), `--asimov-ghost` the duck's
+world (no CAN ports, `imu` or `pose`: Asimov is the other run's, set from its state). The two
+worlds link with `--peer-listen HOST:PORT` on one and `--peer HOST:PORT` on the other, send each
+other their robot's joints after every physics step, and keep within `--peer-window-ms` (10) of
+virtual time of each other. Linked runs do not repeat.
+
 `--end-after-silence-ms MS`: once the board has commanded the motors, MS of virtual time with
 no command ends the world's run there: physics stops, `t_end_ns` stays, and later steps are
 answered with nothing. A controller that exits (the stand-still's last step powers the board
@@ -47,6 +61,7 @@ import json
 import os
 import pickle
 import sys
+import threading
 from pathlib import Path
 from types import ModuleType
 
@@ -54,6 +69,7 @@ import mujoco
 import numpy as np
 
 from .cosim import Bridge, Options
+from .peer import PeerPush
 from .robot import BUS_BMS, MOTOR_BUSES
 from .sim import IMU_TEMP_C
 
@@ -125,8 +141,37 @@ class World:
     deterministic = True
 
     def __init__(self, opts: Options | None = None, out_dir: Path | None = None, end_after_silence_ns: int | None = None,
-                 log=sys.stderr):
-        self.bridge = _V1Bridge(opts or Options())
+                 log=sys.stderr, duck_origin: tuple[float, float, float] | None = None, duck_sim: str | None = None,
+                 ghost: str | None = None):
+        opts = opts or Options()
+        self.duck = None
+        self.ghost = ghost      # the other run's robot in this world (bridge.peer): "duck", "asimov" or None
+        self.peer = None
+        if ghost not in (None, "duck", "asimov"):
+            raise SystemExit(f"v1node: no such robot to be the other run's: {ghost}")
+        if duck_origin is None:
+            if ghost:
+                raise SystemExit("v1node: two linked worlds need --duck X,Y,YAW in both (the same model)")
+            self.bridge = _V1Bridge(opts)
+        else:
+            from . import duck as D
+            from .sim import Sim
+
+            sim = Sim(heartbeat_ns=opts.heartbeat_ns, trace_every=opts.trace_every, pushes=opts.pushes,
+                      attach=D.attacher(duck_origin, duck_sim))
+            self.bridge = _V1Bridge(opts, sim)
+            if ghost == "duck":         # Asimov's world: the duck is set from the other run, no servo bus here
+                pass
+            elif ghost == "asimov":     # the duck's world: Asimov is set from the other run, no CAN here
+                self.duck = D.Duck(sim, duck_origin, duck_sim=duck_sim)
+                self.ports = [{"name": D.PORT, "kind": "serial"}]
+                self.signals_out = [D.HEAD_IMU_SIGNAL, D.TOF_SIGNAL, D.POSE_SIGNAL]
+                sim.data.eq_active[sim.gantry] = 0      # the ghost's base is set, not welded
+            else:
+                self.duck = D.Duck(sim, duck_origin, duck_sim=duck_sim)
+                self.ports = [*World.ports, {"name": D.PORT, "kind": "serial"}]
+                self.signals_out = [*World.signals_out, D.HEAD_IMU_SIGNAL, D.TOF_SIGNAL, D.POSE_SIGNAL]
+        self.live = None
         self.out_dir = out_dir
         self.end_after_silence_ns = end_after_silence_ns
         self.log = log
@@ -143,6 +188,8 @@ class World:
         if self.restored:
             # the snapshot's hello, at its t: the world goes on as it was (the kernel keeps its wake)
             return t + PHYSICS_NS
+        if self.live is not None:
+            self.live.slice_ns = msg.get("slice_ns")
         self.bridge.hello = {"node": msg.get("name"), "id": msg.get("id"), "t": t, "imu": True}
         self.bridge.t = t
         self.bridge.sim.t_ns = t
@@ -152,6 +199,13 @@ class World:
         self.v1_steps += 1
         frames = []
         for ev in inputs:
+            if self.duck is not None and ev.get("type") == "serial" and ev.get("port") == "duck_bus":
+                if int(ev["t"]) < t_prev:
+                    self.late_inputs += 1
+                self.duck.serial(ev, t_prev)
+                continue
+            if ev.get("type") == "serial":   # the duck's console, wired back to a live world: the page has it
+                continue
             if ev.get("type") != "frame":
                 continue
             if int(ev["t"]) < t_prev:
@@ -161,7 +215,7 @@ class World:
             return [], t + PHYSICS_NS
         if frames:
             self.last_command_ns = max(f["t"] for f in frames)
-        elif (self.end_after_silence_ns is not None and self.last_command_ns is not None
+        elif (self.duck is None and self.end_after_silence_ns is not None and self.last_command_ns is not None
               and t - self.last_command_ns >= self.end_after_silence_ns):
             self.ended_ns = t
             print(f"v1node: no command for {self.end_after_silence_ns / 1e6:g} ms since t={self.last_command_ns / 1e9:.3f} s:"
@@ -169,22 +223,82 @@ class World:
             return [], t + PHYSICS_NS
         b = self.bridge
         b.floor = t_prev
+        if self.peer is not None:
+            # not more than the window ahead of the other run; then the pushes its page sent
+            self.peer.wait_until(t)
+            for vec, dur, f in self.peer.take_pushes():
+                if self.ghost == "duck":
+                    b.sim.pushes.append(PeerPush(t_ns=t, vec=vec, duration_ns=dur, force_n=f))
+                elif self.duck is not None:
+                    self.duck.push(vec, t, dur)
+        steps = b.sim.steps
         self.queue += b.step(t, frames)
+        if self.peer is not None:
+            if b.sim.steps != steps:
+                self.peer.send_state(b.sim.t_ns, b.sim.data, b.sim.released_ns if self.ghost == "duck" else None)
+            if self.ghost == "asimov":
+                b.sim.released_ns = self.peer.released_ns
         # in time order (a node's events never go back in time): the queue holds replies of
         # several steps, which interleave when the kernel splits rounds (another node's wake)
         out = sorted((to_v1_frame(f) for f in self.queue if f["t"] <= t), key=lambda e: e["t"])
         self.queue = [f for f in self.queue if f["t"] > t]
-        gyro, accel = b.sim.imu()
-        out.append({"type": "signal", "t": t, "name": "imu", "value": [*gyro, *accel, IMU_TEMP_C]})
-        pose = [round(float(x), 6) for x in b.sim.data.qpos[:7]]
-        out.append({"type": "signal", "t": t, "name": "pose", "value": pose})
+        if self.ghost != "asimov":
+            gyro, accel = b.sim.imu()
+            out.append({"type": "signal", "t": t, "name": "imu", "value": [*gyro, *accel, IMU_TEMP_C]})
+            pose = [round(float(x), 6) for x in b.sim.data.qpos[:7]]
+            out.append({"type": "signal", "t": t, "name": "pose", "value": pose})
         # wake at the next physics tick, or sooner when a queued motor reply is due: a reply
         # due between two ticks would otherwise wait up to 1 ms, longer than the poll slot of a
         # controller that waits for each motor's reply before polling the next
+        if self.duck is not None:
+            out += self.duck.outputs(t_prev, t)
+            out.sort(key=lambda e: e["t"])
+        if self.live is not None:
+            out += self.live.tick(t_prev, t)
+            out.sort(key=lambda e: e["t"])
         wake = t + PHYSICS_NS
         if self.queue:
             wake = min(wake, max(t + 1, min(int(f["t"]) for f in self.queue)))
+        if self.duck is not None and self.duck.wake(t) is not None:
+            wake = min(wake, max(t + 1, self.duck.wake(t)))
+        if self.live is not None and self.live.wake(t) is not None:
+            wake = min(wake, max(t + 1, self.live.wake(t)))
         return out, wake
+
+    def link(self, listen: str | None = None, connect: str | None = None, window_ms: float = 10.0) -> None:
+        """Link this world to the other run's (bridge.peer): its robot becomes a ghost here."""
+        from .peer import Ghost, Peer
+
+        if self.ghost is None:
+            raise SystemExit("v1node: --peer and --peer-listen need --duck-ghost or --asimov-ghost")
+        sim = self.bridge.sim
+        own = "asimov" if self.ghost == "duck" else "duck"
+        self.peer = Peer(own, self.ghost, sim.model, sim.data, listen=listen, connect=connect,
+                         window_ns=int(round(window_ms * 1e6)), log=self.log)
+        Ghost(sim, self.peer)
+        self.deterministic = False
+
+    def go_live(self, addr: str, run_dir: Path, static_dir: Path, duck_sim: str | None = None, moments: Path | None = None,
+                duck_camera: str | None = None, duck_identity: str | None = None, also: list[Path] | None = None,
+                record: str | None = None) -> None:
+        """Serve the systems view live (viz/demo/live.py) and take the page's controls: the duck's
+        console as port `duck_console` (wired to the duck board's console), pushes on both robots.
+        A live run does not repeat: the page's inputs come at whatever virtual time they reach it."""
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "viz" / "demo"))
+        import live as L
+
+        if self.duck is None:
+            raise SystemExit("v1node: --live needs --duck (the page drives the duck)")
+        self.ports = [*self.ports, {"name": L.PORT, "kind": "serial"}]
+        self.deterministic = False
+        title = None
+        if self.peer is not None:
+            title = (f"ASIMOV 1 + MICRODUCK · live · two lock-step runs, one MuJoCo world, clocks within "
+                     f"{self.peer.window_ns / 1e6:g} ms")
+        self.live = L.Live(addr, self.bridge.sim, self.duck, run_dir, static_dir, self.duck.origin, duck_sim, log=self.log,
+                           moments=moments, duck_camera=duck_camera, duck_identity=Path(duck_identity) if duck_identity else None,
+                           also=also or [], peer=self.peer, record=Path(record) if record else None,
+                           **({"title": title} if title else {}))
 
     def on_snapshot(self, t: int, path: str) -> None:
         """The kernel's snapshot (cosim-kernel --snapshot-at): the whole world, pickled. MuJoCo's
@@ -223,16 +337,27 @@ class World:
         summary = self.bridge.summary()
         summary["v1"] = {"kernel_stop_ns": t, "reason": reason, "steps": self.v1_steps, "ended_ns": self.ended_ns,
                          "replies_never_sent": len(self.queue), "late_inputs": self.late_inputs}
+        if self.duck is not None:
+            summary["duck"] = self.duck.summary()
+        if self.peer is not None:
+            summary["peer"] = self.peer.report()
+            self.peer.close()
         if self.out_dir is not None:
             self.bridge.write_outputs(self.out_dir)
+            if self.duck is not None:
+                self.duck.write_outputs(self.out_dir)
             (self.out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
         self.summary = summary
         print(json.dumps(summary, indent=2), file=self.log)
 
 
+_LOCKS = (type(threading.Lock()), type(threading.RLock()))
+
+
 class _Pickler(pickle.Pickler):
     """The world without what cannot (or need not) be pickled: MuJoCo's model (loaded again),
-    its data (as the integration state), the log stream."""
+    its data (as the integration state), the log stream; with the duck, its locks (made anew) and
+    the model of Pollen's scene it places itself from (loaded again when wanted)."""
 
     def __init__(self, f, sim, state, log):
         super().__init__(f, protocol=pickle.HIGHEST_PROTOCOL)
@@ -245,6 +370,10 @@ class _Pickler(pickle.Pickler):
             return ("data", self.state)
         if obj is self.log or obj is sys.stderr or obj is sys.stdout:
             return ("log",)
+        if isinstance(obj, _LOCKS):
+            return ("lock", isinstance(obj, _LOCKS[1]))
+        if isinstance(obj, mujoco.MjModel):
+            return ("scene-model",)
         return None
 
 
@@ -266,6 +395,10 @@ class _Unpickler(pickle.Unpickler):
             return d
         if pid[0] == "log":
             return self.log
+        if pid[0] == "lock":
+            return threading.RLock() if pid[1] else threading.Lock()
+        if pid[0] == "scene-model":
+            return None
         raise pickle.UnpicklingError(f"unknown persistent id {pid!r}")
 
 
@@ -279,7 +412,29 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, argpa
     p.add_argument("--cosim-tools", metavar="DIR", help="agent-sim-protocol's tools/cosim (node.py); default $AGENT_SIM_COSIM or "
                    f"{DEFAULT_COSIM_TOOLS}")
     p.add_argument("--end-after-silence-ms", type=float, metavar="MS",
-                   help="end the world's run after MS of virtual time without a motor command (once commands began)")
+                   help="end the world's run after MS of virtual time without a motor command (once commands began; "
+                        "not with --duck, whose world runs on)")
+    p.add_argument("--duck", metavar="X,Y,YAW", help="Pollen's Microduck in the world too, seated at (X, Y) m facing YAW rad (bridge.duck)")
+    p.add_argument("--duck-sim", metavar="DIR", help="the duck-sim checkout (default $DUCK_SIM, else ../duck-sim)")
+    p.add_argument("--live", metavar="HOST:PORT", help="with --duck: serve the systems view live here (viz/demo/live.py), "
+                   "the duck's console as port duck_console for the page's gamepad; the run no longer repeats")
+    p.add_argument("--live-run-dir", metavar="DIR", help="the kernel's run directory, whose events.ndjson the page shows (default OUT/run)")
+    p.add_argument("--live-moments", metavar="FILE", help="more key-moment patterns for the live page (a JSON list, as viz/demo/build.py --moments)")
+    p.add_argument("--live-duck-camera", metavar="HOST:PORT", help="with --live: the duck's camera sensor sees the world from here "
+                   "(sbc-emu --camera-feed tcp:HOST:PORT --lockstep-live on the duck)")
+    p.add_argument("--live-record", metavar="FILE", help="with --live: append both robots' pose every 10 ms of virtual "
+                   "time to FILE (the render model's qpos; FILE.json says how to read it), to film the run afterwards")
+    p.add_argument("--live-also", metavar="DIR", action="append", default=[],
+                   help="with --live: another run's directory whose events the page shows too (the other run of two linked worlds)")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--duck-ghost", action="store_true", help="Asimov's world of two linked runs: the duck is the other run's (bridge.peer)")
+    g.add_argument("--asimov-ghost", action="store_true", help="the duck's world of two linked runs: Asimov is the other run's (bridge.peer)")
+    p.add_argument("--peer-listen", metavar="HOST:PORT", help="link to the other run's world: wait for it here")
+    p.add_argument("--peer", metavar="HOST:PORT", help="link to the other run's world: connect to it here")
+    p.add_argument("--peer-window-ms", type=float, default=10.0, metavar="MS",
+                   help="neither linked world more than MS of virtual time ahead of the other (default 10)")
+    p.add_argument("--live-duck-identity", metavar="FILE", help="with --live: serve Pollen's console at /duck-console/ through the "
+                   "duck's gateway on 127.0.0.1:9443 (sbc-emu --wifi-fwd), its setup code from this --identity file")
     mine, rest = p.parse_known_args(sys.argv[1:] if argv is None else argv)
     return mine, bridge_args(rest)
 
@@ -290,10 +445,24 @@ def main(argv: list[str] | None = None) -> int:
     mine, a = parse_args(argv)
     node = load_node_module(mine.cosim_tools)
     silence = None if mine.end_after_silence_ms is None else int(round(mine.end_after_silence_ms * 1e6))
-    world = World(options(a), a.out, silence)
+    duck = None
+    if mine.duck is not None:
+        try:
+            duck = tuple(float(v) for v in mine.duck.split(","))
+            assert len(duck) == 3
+        except (ValueError, AssertionError):
+            raise SystemExit(f"v1node: --duck {mine.duck}: expected X,Y,YAW")
+    ghost = "duck" if mine.duck_ghost else "asimov" if mine.asimov_ghost else None
+    world = World(options(a), a.out, silence, duck_origin=duck, duck_sim=mine.duck_sim, ghost=ghost)
     # a kernel run with --restore: go on from this node's snapshot (made with the same options)
     if os.environ.get("COSIM_RESTORE"):
         world = World.restore(os.environ["COSIM_RESTORE"], world)
+    if mine.peer or mine.peer_listen:
+        world.link(listen=mine.peer_listen, connect=mine.peer, window_ms=mine.peer_window_ms)
+    if mine.live:
+        world.go_live(mine.live, Path(mine.live_run_dir or (a.out / "run")), Path(a.out) / "live-static", mine.duck_sim,
+                      Path(mine.live_moments) if mine.live_moments else None, mine.live_duck_camera, mine.live_duck_identity,
+                      also=[Path(d) for d in mine.live_also], record=mine.live_record)
     if a.viewer:
         attach_viewer(world.bridge.sim)
     node.serve(world, mine.lockstep)
