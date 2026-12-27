@@ -1,5 +1,5 @@
 #!/bin/sh
-# Fetch the parts of menloresearch/asimov-1 this project reads, at a pinned commit, into
+# Fetch the parts of asimovinc/asimov-1 (formerly menloresearch/asimov-1) this project reads, at a pinned commit, into
 # external/asimov-1: README.md, electrical/ and sim-model/ (text files; no 3D shapes).
 # The mechanical CAD (~23 MB) is skipped. Pass MESHES=1 to also fetch the sim-model STL meshes
 # (~118 MB; phase 6 needs them).
@@ -16,7 +16,8 @@ trap 'rm -rf "$tmp"' EXIT
 
 # GITHUB_TOKEN, when set (CI), lifts the API's limit for anonymous callers (60 an hour, per address)
 if [ -n "${GITHUB_TOKEN:-}" ]; then set -- -H "Authorization: Bearer $GITHUB_TOKEN"; else set --; fi
-curl -sSf "$@" "https://api.github.com/repos/menloresearch/asimov-1/git/trees/$SHA?recursive=1" -o "$tmp/tree.json"
+# -L: the API answers a moved repository with a 301 (menloresearch/ moved to asimovinc/ in December 2026)
+curl -sSfL "$@" "https://api.github.com/repos/asimovinc/asimov-1/git/trees/$SHA?recursive=1" -o "$tmp/tree.json"
 MESHES=${MESHES:-0} python3 -I - "$tmp/tree.json" > "$tmp/files.txt" <<'EOF'
 import json, os, sys
 t = json.load(open(sys.argv[1]))
@@ -40,7 +41,7 @@ n=0
 while read -r p; do
     if [ ! -s "$dest/$p" ]; then
         mkdir -p "$dest/$(dirname "$p")"
-        curl -sSfL "https://raw.githubusercontent.com/menloresearch/asimov-1/$SHA/$p" -o "$dest/$p"
+        curl -sSfL "https://raw.githubusercontent.com/asimovinc/asimov-1/$SHA/$p" -o "$dest/$p"
     fi
     n=$((n + 1))
 done < "$tmp/files.txt"
