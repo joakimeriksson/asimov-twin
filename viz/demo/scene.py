@@ -549,7 +549,12 @@ def _quat_from_axes(x, y) -> list[float]:
     return q.tolist()
 
 
-def build_model(xml: Path = MODEL_XML, offscreen=(1920, 1080)) -> mujoco.MjModel:
+def build_model(xml: Path = MODEL_XML, offscreen=(1920, 1080), duck: dict | None = None,
+                paint: Path | None = None) -> mujoco.MjModel:
+    """The render scene: Menlo's model in the furnished room; with `duck` ({"origin": [x, y, yaw],
+    "duck_sim": DIR or None}), Pollen's Microduck where the run had it (bridge.duck). With `paint`
+    (a directory with the page's robot.bin, data.json and livery.bin, made from this same model),
+    Asimov wears the page's paint in MuJoCo's own pictures too (see `_paint`)."""
     spec = mujoco.MjSpec.from_file(str(xml))
     for t in spec.textures:   # a warm wood-toned floor, 0.5 m squares (texrepeat in the material)
         if t.name == "groundplane":
@@ -588,9 +593,69 @@ def build_model(xml: Path = MODEL_XML, offscreen=(1920, 1080)) -> mujoco.MjModel
     c.pos = HEAD_CAMERA["pos"]
     c.quat = _quat_from_axes([0, -1, 0], [0, 0, 1])   # looks along the link's +x, image up = +z
     c.fovy = HEAD_CAMERA["fovy"]
+    if duck is not None:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+        from bridge import duck as D
+        D.attacher(tuple(duck["origin"]), duck.get("duck_sim"))(spec)
     spec.visual.global_.offwidth, spec.visual.global_.offheight = offscreen
     spec.visual.quality.shadowsize = 4096
-    return spec.compile()
+    if paint is None:
+        return spec.compile()
+    return _paint(spec, Path(paint))
+
+
+def _paint(spec, d: Path) -> mujoco.MjModel:
+    """Asimov in the page's paint (livery.py: one colour per triangle of robot.bin, the page's
+    simplified meshes in their geom frames): each of its visual meshes becomes one mesh per colour,
+    a geom of that colour where the mesh was (group 1, so the page's mesh table, which is group 2,
+    does not change), and the plain grey original goes to group 3, which MuJoCo does not draw."""
+    plain = spec.compile()
+    geoms = [g for g in range(plain.ngeom)
+             if plain.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH and plain.geom_group[g] == 2]
+    table = json.loads((d / "data.json").read_text())["meshes"]
+    if len(table) != len(geoms):
+        raise ValueError(f"{d}: {len(table)} meshes in data.json, {len(geoms)} in the model")
+    nv = sum(m["v"][1] for m in table)
+    raw = np.fromfile(d / "robot.bin", dtype="<f4")
+    verts = raw[:nv * 3].reshape(-1, 3)
+    faces = raw[nv * 3:].view("<u4").reshape(-1, 3)
+    colour = np.fromfile(d / "livery.bin", dtype=np.uint8).reshape(-1, 3)
+    mats = {}
+    for i, (g, m) in enumerate(zip(geoms, table)):
+        if m["body"].startswith("duck/"):
+            continue
+        v = verts[m["v"][0]:m["v"][0] + m["v"][1]]
+        f = faces[m["f"][0]:m["f"][0] + m["f"][1]]
+        c = colour[m["f"][0]:m["f"][0] + m["f"][1]]
+        body = spec.body(m["body"])
+        for k, rgb in enumerate(np.unique(c, axis=0)):
+            tri = f[(c == rgb).all(axis=1)]
+            if len(tri) < 4:
+                continue
+            used, idx = np.unique(tri, return_inverse=True)
+            mesh = spec.add_mesh()
+            mesh.name = f"paint_{i}_{k}"
+            mesh.uservert = v[used].astype(np.float64).ravel().tolist()
+            mesh.userface = idx.reshape(-1, 3).astype(np.int32).ravel().tolist()
+            mesh.inertia = mujoco.mjtMeshInertia.mjMESH_INERTIA_SHELL
+            key = tuple(int(x) for x in rgb)
+            if key not in mats:
+                mat = spec.add_material()
+                mat.name = "paint_%02x%02x%02x" % key
+                mat.rgba = [key[0] / 255, key[1] / 255, key[2] / 255, 1]
+                mat.specular, mat.shininess = (0.6, 0.7) if sum(key) < 150 else (0.4, 0.5)   # a glossy black body
+                mats[key] = mat.name
+            pg = body.add_geom()
+            pg.type, pg.meshname, pg.material = mujoco.mjtGeom.mjGEOM_MESH, mesh.name, mats[key]
+            pg.pos, pg.quat = plain.geom_pos[g].tolist(), plain.geom_quat[g].tolist()
+            pg.contype = pg.conaffinity = 0
+            pg.group, pg.density = 1, 0
+    model = spec.compile()
+    for g in range(model.ngeom):
+        b = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, model.geom_bodyid[g]) or ""
+        if model.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH and model.geom_group[g] == 2 and not b.startswith("duck/"):
+            model.geom_group[g] = 3
+    return model
 
 
 def rescene(dest: Path) -> None:

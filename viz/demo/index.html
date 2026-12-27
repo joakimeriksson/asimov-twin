@@ -24,6 +24,8 @@
   .col { display: grid; gap: 8px; min-height: 0; }
   .left { grid-template-rows: minmax(0, 1.25fr) minmax(0, 1fr); }
   .right { grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr); }
+  .right.duck { grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); }
+  .right.duck.live { grid-template-rows: auto minmax(0, .7fr) minmax(0, .7fr) minmax(0, 1.6fr); }
   .panel { position: relative; background: var(--panel); border: 1px solid var(--edge); border-radius: 8px; overflow: hidden; min-height: 0; }
   .panel > .title { position: absolute; top: 7px; left: 10px; z-index: 2; color: var(--dim); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; pointer-events: none; }
   .panel > .title b { color: var(--ink); font-weight: 600; }
@@ -41,6 +43,12 @@
   .rec { position: absolute; top: 7px; right: 10px; z-index: 2; color: var(--ink); font-size: 11px; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px #000; }
   .rec i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--bad); margin-right: 5px; vertical-align: 0; }
   .camnote { position: absolute; bottom: 6px; left: 10px; right: 10px; z-index: 2; color: #c9d0da; font-size: 10px; text-shadow: 0 1px 2px #000; opacity: .8; }
+  .eyes { position: absolute; top: 26px; left: 8px; z-index: 3; display: flex; gap: 4px; }
+  .eyes button { font: inherit; font-size: 10.5px; padding: 2px 7px; border-radius: 4px; border: 1px solid #ffffff30; background: #0b0f14b0; color: var(--ink); cursor: pointer; }
+  .eyes button.on { border-color: var(--accent); color: var(--accent); }
+  .links { display: flex; gap: 6px; flex-wrap: wrap; }
+  .links a { font-size: 11px; color: var(--accent); text-decoration: none; border: 1px solid #ffffff22; border-radius: 4px; padding: 2px 7px; }
+  .links a:hover { border-color: var(--accent); }
   .console { display: flex; flex-direction: column; }
   .console .head { display: flex; justify-content: space-between; padding: 6px 10px; border-bottom: 1px solid var(--edge); color: var(--dim); font-size: 11px; letter-spacing: .04em; }
   .console .head b { color: var(--ink); font-weight: 600; }
@@ -62,6 +70,19 @@
   .transport .row > * { flex: 1; }
   #timeline { position: relative; }
   #timeline canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }
+  footer.live { grid-template-columns: 330px 1fr; }
+  .transport.live { gap: 5px; padding: 7px 9px; justify-content: flex-start; }
+  .transport.live .row button { padding: 3px 4px; font-size: 11px; }
+  .transport.live button.on { border-color: var(--ok); color: var(--ok); }
+  .transport .keys { color: var(--dim); font-size: 10px; line-height: 1.35; }
+  .transport .keys b { color: var(--ink); font-weight: 600; }
+  #padstate { color: var(--dim); font-size: 10.5px; }
+  #padstate.on { color: var(--ok); }
+  .console .cmd { display: flex; gap: 6px; padding: 4px 8px; border-top: 1px solid var(--edge); }
+  .console .cmd input { flex: 1; background: #0c0f13; color: var(--ink); border: 1px solid #3a4350; border-radius: 4px; padding: 3px 6px; font: inherit; font-size: 11px; }
+  .console .cmd input:focus { outline: none; border-color: var(--accent); }
+  .badge.live { color: #ff6b62; border-color: #6b2d2a; }
+  .badge.live::before { content: "●"; margin-right: 5px; animation: blink 1.4s steps(1) infinite; }
   #err { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: var(--bg); color: var(--bad); font-size: 14px; z-index: 10; }
 </style>
 <script>
@@ -105,6 +126,7 @@
       </div>
       <div class="panel console" id="con-head"><div class="head"><span><b>HEAD</b> · Raspberry Pi 5 · serial console</span><span id="con-head-n"></span></div><pre></pre></div>
       <div class="panel console" id="con-mcb"><div class="head"><span><b>MOTION BOARD</b> · Radxa CM5 · serial console</span><span id="con-mcb-n"></span></div><pre></pre></div>
+      <div class="panel console" id="con-duck" hidden><div class="head"><span><b>MICRODUCK</b> · Pollen's OS on an RK3566 · serial console</span><span id="con-duck-n"></span></div><pre></pre></div>
     </div>
   </main>
   <footer>
@@ -125,28 +147,33 @@ const $ = (id) => document.getElementById(id);
 const P = new URLSearchParams(location.search);
 let D, POSES, ROBOT, LIVERY = null;
 try {
-  const [d, p, r] = await Promise.all([fetch("data.json").then((x) => x.json()),
-    fetch("poses.bin").then((x) => x.arrayBuffer()), fetch("robot.bin").then((x) => x.arrayBuffer())]);
-  D = d; POSES = new Float32Array(p); ROBOT = r;
+  D = await fetch("data.json").then((x) => x.json());
+  const [p, r] = await Promise.all([D.live ? null : fetch("poses.bin").then((x) => x.arrayBuffer()), fetch("robot.bin").then((x) => x.arrayBuffer())]);
+  POSES = D.live ? new Float32Array((D.meshes.length + 1 + (D.duck_camera ? 1 : 0)) * 7) : new Float32Array(p); ROBOT = r;
   // the paint, one sRGB colour per triangle (livery.py); without it the robot is plain grey
   LIVERY = await fetch("livery.bin").then((x) => x.ok ? x.arrayBuffer() : null).then((b) => b && new Uint8Array(b)).catch(() => null);
 } catch (e) {
   $("err").style.display = "flex"; $("err").textContent = "could not load the demo's data (data.json, poses.bin, robot.bin): " + e;
   throw e;
 }
-const NM = D.meshes.length, SLOT = (NM + 1) * 7;
-const T_END = D.run.t_end;
+const NM = D.meshes.length, SLOT = (NM + 1 + (D.duck_camera ? 1 : 0)) * 7;
+// whose eyes the camera panel shows: Asimov's head camera, or the duck's (a live run has both)
+const eyes = { who: "asimov" };
+// a live run (viz/demo/live.py): the data grows as the run goes, the robots' pose comes from the world
+const LIVE = !!D.live;
+let T_END = LIVE ? 1 : D.run.t_end;
 const NODE = { head: "HEAD", mcb: "MOTION BOARD", world: "WORLD" };
 
 // ---------------------------------------------------------------- header
 $("title").textContent = D.title;
-$("verdict").textContent = "kernel: " + (D.run.verdict || "?");
+$("verdict").textContent = LIVE ? "LIVE" : "kernel: " + (D.run.verdict || "?");
 if (D.run.verdict === "pass") $("verdict").classList.add("ok");
+if (LIVE) $("verdict").classList.add("live");
 $("runname").textContent = `run ${D.run.name} · nodes ${D.run.nodes.join(", ")} · slice ${D.run.slice_us ?? "?"} µs · ${(D.run.rounds || 0).toLocaleString("en")} lock-step rounds`;
-$("cost").innerHTML = D.run.slowdown
+$("cost").innerHTML = LIVE ? "live: computing as you watch" : D.run.slowdown
   ? `replayed at real time · computing it took <b>${D.run.slowdown}× real time</b><br>${D.run.wall_s.toFixed(0)} s of wall time for ${D.run.sim_s.toFixed(1)} s of virtual time`
   : "a replay of a recorded run";
-$("camnote").textContent = "rendered from the trace on the model · " + D.head_camera.note;
+$("camnote").textContent = (LIVE ? "rendered from the world's state on the model · " : "rendered from the trace on the model · ") + D.head_camera.note;
 
 // ---------------------------------------------------------------- clock
 let now = +(P.get("t") || 0), playing = !P.has("paused"), speed = 1, lastWall = performance.now(), holdUntil = 0;
@@ -158,13 +185,13 @@ const momentTimes = () => D.moments.map((m) => m.t);
 $("prev").onclick = () => { const t = momentTimes().filter((x) => x < now - 0.05).pop(); seek(t ?? 0); };
 $("next").onclick = () => { const t = momentTimes().find((x) => x > now + 0.05); if (t !== undefined) seek(t); };
 addEventListener("keydown", (e) => {
-  if (e.target.tagName === "SELECT") return;
+  if (e.target.tagName === "SELECT" || LIVE) return;
   if (e.code === "Space") { e.preventDefault(); $("play").onclick(); }
   else if (e.code === "ArrowLeft") $("prev").onclick();
   else if (e.code === "ArrowRight") $("next").onclick();
   else if (e.code === "KeyF") view3d.follow = !view3d.follow;
 });
-function seek(t) { now = Math.max(0, Math.min(T_END, t)); for (const c of consoles) c.last = -2; }
+function seek(t) { if (LIVE) return; now = Math.max(0, Math.min(T_END, t)); for (const c of consoles) c.last = -2; }
 
 // ---------------------------------------------------------------- the trace
 const TR = D.trace;
@@ -178,9 +205,13 @@ function modeAt(t) { let m = null; for (const [mt, name] of D.modes) { if (mt <=
 // ---------------------------------------------------------------- consoles
 class Console {
   constructor(node, el) {
-    this.lines = D.consoles[node] || []; this.el = el; this.pre = el.querySelector("pre"); this.count = $(el.id + "-n");
+    this.el = el; this.pre = el.querySelector("pre"); this.count = $(el.id + "-n");
     this.last = -2; this.lastLen = -1; this.node = node;
-    if (!this.lines.length) this.pre.textContent = "(no console output in this run)";
+    if (!this.lines.length) this.pre.textContent = LIVE ? "(waiting for its first output)" : "(no console output in this run)";
+  }
+  get lines() {
+    const l = D.consoles[this.node] || [], p = LIVE && D.partial && D.partial[this.node];
+    return p && p[1] ? l.concat([p]) : l;
   }
   idx(t) { let lo = 0, hi = this.lines.length; while (lo < hi) { const m = (lo + hi) >> 1; if (this.lines[m][0] <= t) lo = m + 1; else hi = m; } return lo; }
   vis(line, t) { if (line[2]) for (const [ct, cn] of line[2]) if (ct > t) return cn; return line[1].length; }
@@ -213,12 +244,33 @@ function fmt(s) {
   if (/^[A-Z0-9]+_[A-Z0-9_]+/.test(s) || /\b(OK|passed|Link is Up|STAND)\b/.test(s)) return `<span class="mk">${esc(s)}</span>`;
   return esc(s);
 }
+// Pollen Robotics' Microduck, when the run had it (bridge.duck): its console, a box and its bus
+const HAS_DUCK = !!(D.consoles.duck || D.wires.duck_bus);
 const consoles = [new Console("head", $("con-head")), new Console("mcb", $("con-mcb"))];
+if (HAS_DUCK) {
+  $("con-duck").hidden = false; document.querySelector(".col.right").classList.add("duck");
+  consoles.push(new Console("duck", $("con-duck")));
+}
+// what the duck is doing, from Pollen's endurance log on its console: [t, activity]
+const DUCK_ACT = [];
+let duckActN = 0;
+function duckActScan() {
+  const L = D.consoles.duck || [];
+  for (; duckActN < L.length; duckActN++) {
+    const [t, s] = L[duckActN];
+    const m = /\] (?:activity: (\w+)|enable: \{"accepted":true)/.exec(s);
+    if (m) DUCK_ACT.push([t, m[1] || "stands up"]);
+    else if (/^DUCK_READY/.test(s)) DUCK_ACT.push([t, "robotd healthy"]);
+    else if (/^PAD_READY/.test(s)) DUCK_ACT.push([t, "your gamepad is on"]);
+  }
+}
+duckActScan();
+const duckActAt = (t) => { let a = ""; for (const [tt, s] of DUCK_ACT) { if (tt > t) break; a = s; } return a; };
 
 // ---------------------------------------------------------------- system diagram
 const SVGNS = "http://www.w3.org/2000/svg";
 const svg = document.createElementNS(SVGNS, "svg"); $("sys").appendChild(svg);
-svg.setAttribute("viewBox", "0 0 1000 420"); svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+svg.setAttribute("viewBox", HAS_DUCK ? "0 0 1000 530" : "0 0 1000 420"); svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
 const el = (tag, attrs, parent = svg, text) => { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text !== undefined) e.textContent = text; parent.appendChild(e); return e; };
 svg.innerHTML = `<defs><filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>`;
 function box(x, y, w, h, title, lines, color = "#f2a541") {
@@ -236,6 +288,8 @@ const B = {
   world: box(720, 285, 270, 115, "WORLD · MuJoCo", ["Menlo's 25-DoF model, 1 kHz", "bridge.v1node: motors, gantry, IMU", "", ""], "#59c27b"),
   imu: box(330, 285, 210, 115, "IMU · LSM6DSV", ["gyro + accel from the model", "signal world.imu → mcb.imu", "", ""], "#b48ef0"),
 };
+if (HAS_DUCK) B.world.tx[0].textContent = "Menlo's 25-DoF model + Pollen's duck, 1 kHz";
+if (HAS_DUCK) B.duck = box(330, 425, 210, 100, "MICRODUCK · RK3566", ["sbc-emu --board microduck", "Pollen's OS, robotd at 50 Hz", "", ""], "#f0d264");
 // the robot's mode and the gantry, a big readout
 const modeG = el("g", {});
 el("text", { x: 22, y: 210, fill: "#8a94a3", "font-size": 10.5, "letter-spacing": "0.08em" }, modeG, "ROBOT MODE");
@@ -260,6 +314,8 @@ const W = {
   imu: wire("M 720 345 L 540 345 M 435 285 L 435 160", "", 548, 335, "#b48ef0", []),
   pose: wire("M 805 285 L 805 160", "", 0, 0, "#59c27b", []),
 };
+// the duck's servo bus: its packets to the world and the servos' answers (packets per second)
+if (HAS_DUCK) W.duck = wire("M 540 475 L 855 475 L 855 400", "Dynamixel bus · 1 Mbit/s", 560, 450, "#f0d264", ["duck_bus"]);
 const canW = canBuses.map((b, i) => {
   const y = 52 + i * 19;
   return wire(`M 540 ${y} L 720 ${y}`, "", 0, 0, b === "can_bms" ? "#8a94a3" : "#3cb0a0", [b]);
@@ -299,6 +355,14 @@ function updateSystem(t, dtWall) {
   canTot.textContent = `${fr(tot)} frames/s`;
   const imu = rate(D.signals.imu, t, 3);
   glow(W.imu, imu); glow(W.pose, imu);
+  if (HAS_DUCK) {
+    const d = dirRates("duck_bus", t, 3), dk = dirRates("dynamixel", t, 3);
+    const toWorld = dk.duck || 0, toDuck = d.world || 0;
+    glow(W.duck, toWorld + toDuck);
+    W.duck.t2.textContent = `→ ${fr(toWorld)}/s  ← ${fr(toDuck)}/s`;
+    B.duck.tx[2].textContent = `head IMU ${fr(rate(D.signals.duck_head_imu, t, 3))}/s · ToF ${fr(rate(D.signals.duck_tof, t, 3))}/s`;
+    B.duck.tx[3].textContent = duckActAt(t) || "booting";
+  }
   B.imu.tx[2].textContent = `${fr(imu)} samples/s`;
   B.motors.tx[3].textContent = `${(cmdState(t) >= 0 ? CMD[cmdState(t)][0] : "idle")}`;
   B.world.tx[2].textContent = `t = ${t.toFixed(3)} s · ${D.run.physics_steps ? Math.min(D.run.physics_steps, Math.round(t * 1000)).toLocaleString("en") : "?"} physics steps`;
@@ -318,7 +382,13 @@ function updateSystem(t, dtWall) {
 
 // ---------------------------------------------------------------- timeline
 const tl = $("timeline").querySelector("canvas"), tctx = tl.getContext("2d");
-const zs = TR.z, zmin = Math.min(...zs), zmax = Math.max(...zs);
+let zs = TR.z, zmin = 0, zmax = 1;
+function zRange() {
+  zs = TR.z; let lo = Infinity, hi = -Infinity;
+  for (const v of zs) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  zmin = isFinite(lo) ? lo : 0; zmax = isFinite(hi) ? hi : 1;
+}
+zRange();
 let tlW = 0, tlH = 0;
 const PAD = 14;
 const tx = (t) => PAD + (t / T_END) * (tlW - 2 * PAD);
@@ -351,11 +421,12 @@ function drawTl(t) {
   const yz = (z) => py1 - (z - lo) / (hi - lo) * (py1 - py0);
   c.fillStyle = "#8a94a3"; c.fillText(`pelvis z ${hi.toFixed(3)}`, tlW - 120, py0 - 2); c.fillText(lo.toFixed(3) + " m", tlW - 120, py1 - 10);
   c.lineWidth = 1.5; c.strokeStyle = "rgba(90,166,232,.35)"; c.beginPath();
-  for (let i = 0; i < TR.n; i += 2) { const tt = TR.t0 + i * TR.dt, x = tx(tt), y = yz(zs[i]); i ? c.lineTo(x, y) : c.moveTo(x, y); }
+  const zstep = Math.max(2, Math.floor(TR.n / 3000) * 2);
+  for (let i = 0; i < TR.n; i += zstep) { const tt = TR.t0 + i * TR.dt, x = tx(tt), y = yz(zs[i]); i ? c.lineTo(x, y) : c.moveTo(x, y); }
   c.stroke();
   c.strokeStyle = "#5aa6e8"; c.beginPath();
   const iEnd = frameAt(t);
-  for (let i = 0; i <= iEnd; i += 2) { const tt = TR.t0 + i * TR.dt, x = tx(tt), y = yz(zs[i]); i ? c.lineTo(x, y) : c.moveTo(x, y); }
+  for (let i = 0; i <= iEnd; i += zstep) { const tt = TR.t0 + i * TR.dt, x = tx(tt), y = yz(zs[i]); i ? c.lineTo(x, y) : c.moveTo(x, y); }
   c.stroke(); c.lineWidth = 1;
   // the motor command band and the gantry band
   const by = tlH - 34;
@@ -365,7 +436,7 @@ function drawTl(t) {
   c.fillStyle = "#8a94a3"; c.fillText("motor commands", PAD, by - 13);
   c.fillText("gantry", tx(0) + 2, by + 13);
   // the axis
-  c.fillStyle = "#4c5562"; const step = T_END > 30 ? 5 : T_END > 12 ? 2 : 1;
+  c.fillStyle = "#4c5562"; const step = LIVE ? [1, 2, 5, 10, 20, 30, 60, 120, 300, 600, 1200].find((s) => T_END / s <= 14) || 1800 : T_END > 30 ? 5 : T_END > 12 ? 2 : 1;
   for (let s = 0; s <= T_END; s += step) { c.fillText(s + " s", tx(s) - 6, tlH - 12); }
   // the playhead
   const x = tx(t); c.strokeStyle = "#f2a541"; c.lineWidth = 2; c.beginPath(); c.moveTo(x, 4); c.lineTo(x, tlH - 16); c.stroke(); c.lineWidth = 1;
@@ -376,7 +447,7 @@ tl.addEventListener("mousemove", (e) => { const r = tl.getBoundingClientRect(), 
   D.moments.forEach((m, i) => { const d = Math.abs(tx(m.t) - x); if (d < bd) { bd = d; best = i; } }); hoverM = best; tl.title = best >= 0 ? D.moments[best].label + " · " + D.moments[best].t.toFixed(3) + " s" : ""; });
 tl.addEventListener("mouseleave", () => { hoverM = -1; });
 const scrub = (e) => { const r = tl.getBoundingClientRect(); seek((e.clientX - r.left - PAD) / (tlW - 2 * PAD) * T_END); };
-tl.addEventListener("pointerdown", (e) => { dragging = true; tl.setPointerCapture(e.pointerId); scrub(e); });
+tl.addEventListener("pointerdown", (e) => { if (LIVE) return; dragging = true; tl.setPointerCapture(e.pointerId); scrub(e); });
 tl.addEventListener("pointermove", (e) => { if (dragging) scrub(e); });
 tl.addEventListener("pointerup", () => { dragging = false; });
 addEventListener("resize", sizeTl); sizeTl();
@@ -605,10 +676,14 @@ async function init3d() {
   }
   addEventListener("resize", size); size();
   let fol = new THREE.Vector3(0, 0, 0);
+  const duckIdx = D.meshes.findIndex((m) => m.body.startsWith("duck/"));
   draw3d = (t) => {
-    const f = frameAt(t), o = f * SLOT;
+    const f = frameAt(t), o = LIVE ? 0 : f * SLOT;
     for (let i = 0; i < NM; i++) { const k = o + i * 7; parts[i].position.set(POSES[k], POSES[k + 1], POSES[k + 2]); parts[i].quaternion.set(POSES[k + 3], POSES[k + 4], POSES[k + 5], POSES[k + 6]); }
-    const k = o + NM * 7;
+    const duckEyes = eyes.who === "duck" && D.duck_camera;
+    const k = o + (NM + (duckEyes ? 1 : 0)) * 7;
+    const fov = duckEyes ? D.duck_camera.fovy : D.head_camera.fovy, near = 0.03;   // nearer, the duck sees the inside of its own head
+    if (hc.fov !== fov || hc.near !== near) { hc.fov = helperCam.fov = fov; hc.near = near; hc.updateProjectionMatrix(); helperCam.updateProjectionMatrix(); }
     hc.position.set(POSES[k], POSES[k + 1], POSES[k + 2]); hc.quaternion.set(POSES[k + 3], POSES[k + 4], POSES[k + 5], POSES[k + 6]);
     helperCam.position.copy(hc.position); helperCam.quaternion.copy(hc.quaternion); helperCam.updateMatrixWorld(); frustum.update();
     if (strap) strap.visible = pinnedAt(t);
@@ -616,10 +691,12 @@ async function init3d() {
     const yaw = Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz));
     blob.position.set(POSES[pb] + 0.03 * Math.cos(yaw), POSES[pb + 1] + 0.03 * Math.sin(yaw), 0.003); blob.rotation.z = yaw;
     if (view3d.follow) {            // keep the robot in the middle, the orbit as the user left it
-      const pk = o + pelvisIdx * 7; v.set(POSES[pk], POSES[pk + 1], 0);
-      const d = v.clone().sub(fol); fol.add(d.multiplyScalar(0.1));
-      const off = camera.position.clone().sub(controls.target);
-      controls.target.set(fol.x + 0.9, fol.y, 0.8); camera.position.copy(controls.target).add(off);
+      const duck = view3d.followDuck && duckIdx >= 0;
+      const pk = o + (duck ? duckIdx : pelvisIdx) * 7; v.set(POSES[pk], POSES[pk + 1], 0);
+      const d = v.clone().sub(fol); fol.add(d.multiplyScalar(view3d.snap ? 1 : 0.1));
+      let off = camera.position.clone().sub(controls.target);
+      if (view3d.snap) { off = duck ? new THREE.Vector3(0.75, -0.95, 0.45) : new THREE.Vector3(-1.6, -3.0, 0.7); view3d.snap = false; }
+      controls.target.set(fol.x + (duck ? 0 : 0.9), fol.y, duck ? 0.2 : 0.8); camera.position.copy(controls.target).add(off);
     }
     controls.update();
     cutFor(camera.position); if (envs[0]) scene.environment = envs[0];
@@ -645,11 +722,136 @@ catch (e) {
   };
 }
 
+// ---------------------------------------------------------------- a live run: the world's data as it grows, and the duck's gamepad
+const live = { t: 0, rate: null, pad: false };
+if (LIVE) {
+  document.querySelector("footer").classList.add("live");
+  const tr = document.querySelector(".transport");
+  tr.classList.add("live");
+  tr.innerHTML = `
+    <div class="row"><button id="lv-stand" title="Space, the first time">▲ stand up</button><button id="lv-sit" title="Space, after that">sit / stand</button></div>
+    <div class="row"><button data-tap="Y" title="E">excited</button><button data-tap="LB" title="Y">yes</button><button data-tap="RB" title="N">no</button><button id="lv-quack" title="Q">quack</button></div>
+    <div class="row"><button data-push="duck" title="P">push the duck</button><button data-push="asimov" title="O">push Asimov</button><button id="lv-follow" title="G / F">follow the duck</button></div>
+    <div class="keys"><b>W A S D</b> or arrows: walk, turn · <b>I J K L</b>: look · <b>Space</b>: stand up, then sit / stand · <b>E Y N Q</b>: excited, yes, no, quack · <b>P O</b>: push · <b>G F</b>: follow the duck / Asimov · <b>C</b>: whose eyes</div>
+    <div class="links" id="lv-links"></div>
+    <div id="padstate">the duck's gamepad: waiting for Pollen's OS</div>`;
+  // the robots' own pages, served by the robots (through the live server)
+  const links = Object.entries(D.links || {});
+  $("lv-links").innerHTML = links.length ? "their own pages: " + links.map(([, l]) => `<a href="${l.url}" target="_blank" rel="noopener" title="${l.title}">${l.label} ↗</a>`).join("") : "";
+  // whose eyes: Asimov's head camera or the duck's
+  if (D.duck_camera) {
+    const cam = $("headcam"), box = document.createElement("div");
+    box.className = "eyes";
+    box.innerHTML = `<button data-eye="asimov" class="on" title="C">Asimov's eyes</button><button data-eye="duck" title="C">duck's eyes</button>`;
+    cam.appendChild(box);
+    const title = cam.querySelector(".title");
+    const setEyes = (who) => {
+      eyes.who = who;
+      box.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.eye === who));
+      title.innerHTML = who === "duck" ? "<b>Duck's camera</b> · what the duck sees" : "<b>Head camera</b> · what Asimov sees";
+      $("camnote").textContent = "rendered from the world's state on the model · " + (who === "duck" ? D.duck_camera.note : D.head_camera.note);
+    };
+    box.querySelectorAll("button").forEach((b) => { b.onclick = () => setEyes(b.dataset.eye); });
+    eyes.toggle = () => setEyes(eyes.who === "duck" ? "asimov" : "duck");
+  }
+  const post = (path, body = {}) => fetch("live/" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => {});
+  let stood = false;
+  // the server knows whether the duck has stood (a reload forgets): after the first, "stand" is A
+  const stand = () => { stood = true; post("stand"); };
+  $("lv-stand").onclick = () => { stood = true; post("stand"); };
+  $("lv-sit").onclick = () => post("tap", { button: "A" });
+  $("lv-quack").onclick = () => post("quack");
+  tr.querySelectorAll("[data-tap]").forEach((b) => { b.onclick = () => post("tap", { button: b.dataset.tap }); });
+  const sides = ["front", "back", "left", "right"];
+  const push = (robot) => post("push", { robot, side: sides[Math.floor(Math.random() * 4)] });
+  tr.querySelectorAll("[data-push]").forEach((b) => { b.onclick = () => push(b.dataset.push); });
+  const followBtn = $("lv-follow");
+  const setFollow = (duck) => { view3d.follow = true; view3d.followDuck = duck; view3d.snap = true; followBtn.classList.toggle("on", duck); };
+  document.querySelector(".col.right").classList.add("live");
+  followBtn.onclick = () => setFollow(!view3d.followDuck);
+  // the sticks, from the keys held (Pollen's pad: the left stick walks and turns, the right one looks)
+  const held = new Set();
+  const KEYS = { KeyW: "f", ArrowUp: "f", KeyS: "b", ArrowDown: "b", KeyA: "l", ArrowLeft: "l", KeyD: "r", ArrowRight: "r", KeyI: "lu", KeyK: "ld", KeyJ: "ll", KeyL: "lr" };
+  const ZERO = JSON.stringify({ lx: 0, ly: 0, rx: 0, ry: 0 });
+  let sent = ZERO, lastSent = 0;
+  function sticks(again) {
+    const h = (k) => (held.has(k) ? 1 : 0);
+    const st = { lx: (h("r") - h("l")) * 0.8, ly: (h("f") - h("b")) * 0.7, rx: (h("lr") - h("ll")) * 0.8, ry: (h("lu") - h("ld")) * 0.8 };
+    const key = JSON.stringify(st), t = performance.now();
+    // a change goes at once; a held stick again every 0.4 s (the world lets go of one the page stopped sending)
+    if (key !== sent || (again && key !== ZERO && t - lastSent > 400)) { sent = key; lastSent = t; post("pad", st); }
+  }
+  setInterval(() => sticks(true), 400);
+  addEventListener("keydown", (e) => {
+    if (e.target.tagName === "INPUT" || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (KEYS[e.code]) { e.preventDefault(); held.add(KEYS[e.code]); sticks(); return; }
+    if (e.repeat) return;
+    const k = e.code;
+    if (k === "Space") { e.preventDefault(); stand(); }
+    else if (k === "KeyE") post("tap", { button: "Y" });
+    else if (k === "KeyY") post("tap", { button: "LB" });
+    else if (k === "KeyN") post("tap", { button: "RB" });
+    else if (k === "KeyQ") post("quack");
+    else if (k === "KeyP") push("duck");
+    else if (k === "KeyO") push("asimov");
+    else if (k === "KeyG") setFollow(true);
+    else if (k === "KeyF") setFollow(false);
+    else if (k === "KeyC" && eyes.toggle) eyes.toggle();
+  });
+  addEventListener("keyup", (e) => { if (KEYS[e.code]) { held.delete(KEYS[e.code]); sticks(); } });
+  addEventListener("blur", () => { held.clear(); sticks(); });
+  // a line for the duck's shell (scripts/duck-pad.sh runs it in the background)
+  const cmd = document.createElement("div"); cmd.className = "cmd";
+  cmd.innerHTML = `<input id="duckcmd" placeholder="a command for the duck's shell, e.g. robotctl health · Enter" autocomplete="off" spellcheck="false">`;
+  $("con-duck").appendChild(cmd);
+  $("duckcmd").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.value.trim()) { post("type", { text: e.target.value }); e.target.value = ""; } });
+  // the data, as it grows (live.py: per-bin series from bin b0, console lines past what we have)
+  const grow = (obj, k, b0, vals) => { const a = (obj[k] ||= []); while (a.length < b0) a.push(0); a.length = b0; for (const x of vals) a.push(x); };
+  async function poll() {
+    try {
+      const c = Object.entries(D.consoles).map(([n, l]) => `${n}:${l.length}`).join(",");
+      const b = Math.max(0, D.cmd_state.length - 2);
+      const r = await fetch(`live/state?b=${b}&c=${encodeURIComponent(c)}&z=${TR.z.length}`).then((x) => x.json());
+      for (const [p, s] of Object.entries(r.wires)) { D.wires[p] ||= {}; for (const [n, v] of Object.entries(s)) grow(D.wires[p], n, r.b0, v); }
+      for (const [n, v] of Object.entries(r.eth_bytes)) grow(D.eth_bytes, n, r.b0, v);
+      for (const [n, v] of Object.entries(r.signals)) grow(D.signals, n, r.b0, v);
+      grow(D, "cmd_state", r.b0, r.cmd_state);
+      for (const [n, lines] of Object.entries(r.consoles)) { const a = (D.consoles[n] ||= []); for (const l of lines) a.push(l); }
+      D.partial = r.partial; D.moments = r.moments; D.modes = r.modes;
+      for (const z of r.z) TR.z.push(z);
+      TR.n = TR.z.length; TR.pinned_until = r.pinned_until;
+      if (r.z.length) zRange();
+      D.run.physics_steps = r.physics_steps; D.run.nodes = r.nodes;
+      live.t = Math.max(live.t, r.t); live.rate = r.rate; live.pad = r.pad;
+      duckActScan();
+      for (const k of consoles) k.last = -2;
+      D.run.slice_us = r.slice_us ?? D.run.slice_us;
+      $("runname").textContent = `live run · nodes ${r.nodes.join(", ")} · slice ${D.run.slice_us ?? "?"} µs · ${r.events.toLocaleString("en")} events so far`;
+      $("cost").innerHTML = r.rate ? `live: the robots' time runs at <b>${r.rate.toFixed(2)}× real time</b><br>${(1 / r.rate).toFixed(1)} s of computing for each second of it` : "live: starting";
+      const ps = $("padstate"); ps.classList.toggle("on", r.pad);
+      ps.textContent = !r.pad ? "the duck's gamepad: waiting for Pollen's OS (about 12 s of its time)"
+        : r.pressing ? (r.stood ? "pressing the duck's buttons… (its time runs slower than yours: wait)" : "…")
+        : `the duck's gamepad is on · sticks ${r.sticks.map((v) => (v / 32767).toFixed(1)).join(" ")}`;
+    } catch (e) { $("cost").textContent = "live: the world is not answering (" + e.message + ")"; }
+    setTimeout(poll, 250);
+  }
+  poll();
+  async function pollPose() {
+    try {
+      const b = await fetch("live/pose").then((x) => x.arrayBuffer());
+      if (b.byteLength >= 4 * (SLOT + 1)) { const f = new Float32Array(b); POSES.set(f.subarray(1, 1 + SLOT)); live.t = Math.max(live.t, f[0]); }
+    } catch (e) {}
+    setTimeout(pollPose, 50);
+  }
+  pollPose();
+}
+
 // ---------------------------------------------------------------- the loop
 let lastUi = 0;
 function frame(wall) {
   const dt = Math.min(0.1, (wall - lastWall) / 1000); lastWall = wall;
-  if (playing && !dragging) {
+  if (LIVE) { now = Math.max(now, live.t); T_END = Math.max(now, 5); }
+  else if (playing && !dragging) {
     now += dt * speed;
     if (now >= T_END) { now = T_END; if (!holdUntil) holdUntil = wall + 3000; else if (wall > holdUntil) { seek(0); holdUntil = 0; } }
   }

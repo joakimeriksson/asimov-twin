@@ -170,6 +170,9 @@ def livery(dest: Path) -> np.ndarray:
         n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
         n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
         n *= np.where(np.einsum("ij,ij->i", n, c - w.mean(0)) < 0, -1, 1)[:, None]   # outward
+        if "rgba" in m:   # the Microduck (bridge.duck): Pollen's own colours, as sRGB
+            cols.append(np.tile(np.clip(np.array(m["rgba"][:3]) * 255 + 0.5, 0, 255).astype(np.uint8), (len(f), 1)))
+            continue
         cols.append(paint(m["body"], c, n))
     voff = foff = 0
     for m, v, f in zip(meshes, vs, fs):
