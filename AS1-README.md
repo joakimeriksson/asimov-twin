@@ -260,6 +260,148 @@ Result (2026-12-06):
 - `VECTOR=1` (4 s, 9,867 rounds, 10 s of wall time): passes, `events.ndjson` identical in both runs; `out/both-vector/run` is the run directory.
 - `bridge/v1node.py` now sends a step's replies in time order: with a third node the kernel splits rounds at the head's wake times, replies queued in several steps came due together, and the world's events went back in time (`check.py` E1). The two-node stand-still's events are unchanged byte for byte.
 
+## A second robot in the same world: Pollen's Microduck (phase 9)
+
+```sh
+# the duck alone: its computer and the world (Asimov hangs limp in its gantry)
+SBC_EMU=../sbc-emu DUCK_SIM=../duck-sim scripts/run-duck-lockstep.sh
+# both robots: Asimov's two computers, the duck's and one MuJoCo world, four nodes on one clock
+BOTH=1 SBC_EMU=../sbc-emu DUCK_SIM=../duck-sim OUT=out/asimov-duck scripts/run-duck-lockstep.sh
+sh viz/demo/run-demo.sh out/asimov-duck            # the replay, with the duck in the room
+```
+
+[Pollen Robotics' Microduck](https://github.com/pollen-robotics/microduck), a 25 cm biped, joins
+the run as a fourth node (`scripts/asimov-duck.yaml`):
+
+- **Its computer:** [duck-sim](https://github.com/joakimeriksson/duck-sim)'s emulated RK3566
+  (`sbc-emu run --board microduck`) boots Pollen's own production image (`microduck_yocto`,
+  microduck-os 1.5.0, unmodified) from its eMMC. `--dynamixel lockstep` gives its servo bus to the
+  kernel as the port `dynamixel`, and the face board's senses come as the signals `head_imu` and
+  `tof` (sbc-emu's `docs/lockstep.md`). The duck's RTC starts at 2027-01-01 under lock-step.
+- **Its body:** the world node loads Pollen's MuJoCo model into the same `MjSpec` as Asimov's
+  (`python -m bridge.v1node --duck X,Y,YAW`, default `1.0,0.6,-90°`: a metre in front of the
+  gantry and to Asimov's left). `bridge/duck.py` uses duck-sim's own models of the parts (`ducksim.world`,
+  `ducksim.bus`, `ducksim.senses`): the 15 Dynamixel XL330 servos and the body IMU board on the
+  bus, the face board's head IMU and time of flight. The duck is attached after everything of
+  Asimov's, so Asimov's 25 motors stay actuators 0..24 and its trace columns are unchanged. Both
+  robots step in Asimov's solver at 1 ms (duck-sim steps the duck at 5 ms with MuJoCo's default
+  solver; it stands and walks in both).
+- **The bus:** `[duck.dynamixel, world.duck_bus, {baud: 1000000}]`. The kernel paces the bytes at
+  1 Mbit/s; the world answers each packet from the moment its last byte is in, after the line is
+  free and the servo's return delay, from the state at the start of the step. sbc-emu sends a
+  burst of bytes as one event, so a 20 ms control tick is a handful of events, not hundreds.
+- **What it does:** its console script (`scripts/duck-console.txt`, typed into the duck's debug
+  shell by `--script`) waits until `robotctl health` says robotd is healthy, then runs Pollen's own
+  `robotctl endurance` with a fixed seed: the duck stands up and walks, stands and turns near
+  where it started, driven by Pollen's walking policies. Asimov's motion board runs the
+  stand-still for the whole run (`STAND_S`). Its controller is our own; Menlo's firmware stays
+  out of this run.
+- **The replay:** `viz/demo/build.py` reads the duck's trace (`duck-trace.csv`) with the world's
+  and poses both robots; the duck keeps Pollen's colours. The page adds the duck's console, a
+  box for its computer with its bus traffic and what it is doing, and its moments on the
+  timeline (Pollen's OS starts, robotd healthy, stands up, walks). The duck's camera has no
+  picture under lock-step, so the page has no view from its head.
+- **Its files:** nothing of Pollen's is in this repository. The duck's model, policies and image
+  come from duck-sim's `scripts/fetch-upstream.sh` and Pollen's microduck-os release
+  (`DUCK_IMAGE`); the model's meshes are under CC BY-NC-SA 4.0, and a replay built with them
+  (`out/`, never committed) carries them too.
+
+Result (2026-12-26), four nodes, 90 s:
+
+- **Kernel:** pass, 562,032 rounds, 1,488,253 events, 0 late stamps, 0 undeclared outputs;
+  exchanges: CM5 213,219, head 2,324 (it powers off at 6.7 s), duck 362,031, world 195,496.
+- **Asimov:** the gantry released it at 3.20 s and it stood for the rest of the run, pelvis
+  0.610-0.616 m: 436,525 motor commands, all answered. Its boot and network are as in phase 8e.
+- **The duck:** Pollen's OS starts at 1.06 s, robotd is healthy at 9.64 s and the duck stands up
+  at 9.70 s; from 16.9 s it walks and stands in turns (six walks of 8-14 s), and ends upright
+  0.36 m from where it sat, trunk at 0.12 m. On its bus: 12,387 packets, 603 KB from robotd and
+  1.41 MB of answers, none late; 8,438 events from the duck (a burst of bytes as one; one event per
+  byte was 602,518 for the same run).
+- **Repeat:** two runs, one of them while sbc-emu's test suite loaded the machine: `events.ndjson`,
+  both traces and the summary byte-identical. The duck alone (`scripts/duck-alone.yaml`, 40 s)
+  repeats byte for byte too, once its RTC no longer starts at the host's time.
+- **Speed:** 379-381 s of wall time per run on an M-series MacBook, 4.2× slower than real time
+  (the duck alone runs at about half of real time). The duck asks for a round more often than the
+  others (362,031 exchanges against the world's 195,496): its timers are the next thing to look at.
+- Not there: the duck's camera picture (its link to duck-sim's render runs on the wall clock), so
+  `mediad` streams an empty sensor; the duck and Asimov do not meet (the duck walks within its
+  0.6 m goal radius and a 1.2 m fence, a metre from the gantry).
+
+### Live: drive the duck from the browser
+
+```sh
+BOTH=1 LIVE=127.0.0.1:8785 SBC_EMU=../sbc-emu DUCK_SIM=../duck-sim scripts/run-duck-lockstep.sh
+# then open http://127.0.0.1:8785/ (Ctrl-C stops the run; an hour of virtual time by default)
+```
+
+The same four nodes, with the systems view served while the run goes and the duck driven from
+it as a gamepad would drive it:
+
+- **The page:** `python -m bridge.v1node --live HOST:PORT` serves `viz/demo/index.html` from the
+  world node (`viz/demo/live.py`). In live mode the page grows its data as the run goes instead of
+  loading a recorded run: the robots' pose is forward kinematics of the world's state on the render
+  model, every 10 ms of virtual time; the consoles, the wires' traffic, the signals, the motor
+  commands and the key moments come from the kernel's `events.ndjson` as it is written, counted as
+  `build.py` counts a recorded one. The timeline grows from the left; there is nothing to scrub.
+- **The gamepad:** the duck's console gets a second wire, `[duck.console, world.duck_console,
+  {baud: 1500000}]`. Its console script (`scripts/duck-live.txt`) waits for robotd, switches on
+  Pollen's UDP pad daemon (`netpadd`, its key in the user layer of `robotd.toml`, as
+  `robotctl configure` writes it), then types `scripts/duck-pad.sh` into `/run` and runs it on the
+  console. That bash loop reads the lines the world sends (`P` sticks, `T` buttons, `Q` quack,
+  `C` a shell command) and sends Pollen's 28-byte pad packets to netpadd on 127.0.0.1:4210, 20 a
+  second. Pollen's own pad mapping (`pad-map`) does the rest: Start stands the duck up, Start
+  again hands it to the policy, D-pad right picks head + drive, the left stick walks and turns,
+  the right one looks, A sits and stands, Y, LB and RB play the excited, yes and no emotions.
+  Everything after the console is Pollen's software, unchanged.
+- **The keys:** W A S D or the arrows walk and turn; I J K L look; Space stands the duck up
+  (Start, Start 2.5 s later, D-pad right 0.7 s after that, on the duck's clock), then sits and
+  stands it; E, Y, N and Q are excited, yes, no and quack; P and O push the duck (2.5 N) or Asimov
+  (80 N) from a random side for 100 or 80 ms; G and F follow the duck or Asimov. The box under the
+  duck's console runs a shell command on the duck (in the background; its output comes out on the
+  console).
+- **Both robots' eyes:** the camera panel shows Asimov's head camera or the duck's (C, or the two
+  buttons on it); the duck's is Pollen's `head_camera` in its face, turned and opened as duck-sim
+  does it.
+- **The duck's own camera and console:** in a live run the duck's board also gets its Wi-Fi and a
+  camera that sees the world (sbc-emu `--lockstep-live`, which allows `--wifi-fwd` and
+  `--camera-feed` under lock-step and tells the kernel the board's run does not repeat). The world
+  renders the render model, room and Asimov included, from the duck's camera, 30 pictures a second
+  of virtual time (`DuckEyes`, `--live-duck-camera`), and the emulated GC2093 sees them; the console
+  script joins sbc-emu's access point (`scripts/duck-wifi.txt`). The page's link *duck's console*
+  is Pollen's own console (duck-sim's `ducksim.duck_console`, through the duck's authenticated
+  gateway on its Wi-Fi, `--live-duck-identity`): its connect button brings up the camera over
+  WebRTC (Pollen's mediad, ISP and H.264 encoder on the emulated RK3566), telemetry, posture,
+  skills and sounds. MuJoCo's near plane is a fraction of the model's size, which the room makes
+  18 cm; the duck's renderer uses 3 cm (nearer, it sees the inside of its own head).
+- **Not repeatable:** the page's inputs reach the world at whatever virtual time it has when they
+  arrive, so a live run is declared non-deterministic. Its `events.ndjson` still holds every input
+  at the time it went in.
+
+Result (2026-12-26): the duck alone, live, 150 s of virtual time in 420 s: robotd healthy and the
+pad loop up at 10.2 s (`netpadd: pad client connected — driving`); Space stood the duck up
+(`Start — robot.init`, `policy outcome=enabled`, `mode=HeadDrive`); the left stick at 70 % walked it
+1.9 m in 13 s, upright; the excited emotion played; a push and shell commands from the page
+worked. With Asimov's two computers too, the live run computes at about 0.2× real time. With the
+duck's Wi-Fi and camera (four nodes, 2026-12-26): the duck joined the access point at about 11 s,
+Pollen's console connected through its gateway and streamed the duck's view of the room, the
+bookshelf, the floor lamp and Asimov's feet as Asimov walked past.
+
+### Two runs, one world (`bridge.peer`)
+
+The duck and Asimov meet only in the physics, so they need not share a kernel. Split, each robot is a
+lock-step run of its own: Asimov's two boards and a world (`v1node --duck-ghost --peer-listen
+HOST:PORT`), and the duck's board and a world (`v1node --asimov-ghost --peer HOST:PORT`). Both
+worlds build the same model; each simulates its own robot and sets the other's joints from the
+other world's latest state before and after every physics step (a `Ghost`). A ghost does not give
+way: a contact pushes this world's robot, and the other world sees the same contact from its side.
+The two worlds keep within `--peer-window-ms` (10) of virtual time of each other, so the page has
+one time; the duck's board no longer waits in Asimov's 100 µs rounds. The live page shows both
+runs' events (`--live-also` the other run's directory) and forwards pushes and the duck's pad to
+the right world. Linked runs do not repeat.
+
+Result (2026-12-27): 0.13–0.14× real time for both robots, against 0.106× on one clock, the same
+stretch of Menlo's tour; Asimov's run sets the pace. Four tests (`bridge/tests/test_peer.py`).
+
 ## Demo: the systems view
 
 ```sh
