@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # superseded PR runs are cancelled; every commit on main finishes
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tests:
+    name: Tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # the oldest Python bridge/pyproject.toml allows, and a current one
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+          cache-dependency-glob: bridge/uv.lock
+
+      # Asimov 1's MuJoCo model and meshes, at the commit scripts/fetch-asimov-1.sh pins
+      - uses: actions/cache@v6
+        with:
+          path: external/asimov-1
+          key: asimov-1-${{ hashFiles('scripts/fetch-asimov-1.sh') }}
+      - name: Fetch Asimov 1's model
+        run: MESHES=1 sh scripts/fetch-asimov-1.sh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      # the Saleae decoder test_encos checks the motor ranges against (setup.sh, step 5)
+      - uses: actions/checkout@v7
+        with:
+          repository: miles-p/ENCOS-CAN-Decoder
+          ref: 5241feeae85c23dac448387a2a9184114feb41ed
+          path: external/encos/ENCOS-CAN-Decoder
+          persist-credentials: false
+
+      # the kernel's node module, which test_v1node runs the world node with. tools/cosim is
+      # not on agent-sim-protocol's main yet (its PRs #2-#4): this is #4's head; main once they merge
+      - uses: actions/checkout@v7
+        with:
+          repository: joakimeriksson/agent-sim-protocol
+          ref: 97b2a60d6e034f6435fb5945d8306607942c92a1
+          path: agent-sim-protocol
+          persist-credentials: false
+
+      # duck-sim with Pollen's scene, for bridge.duck's tests (test_duck, test_live, test_peer)
+      - uses: actions/checkout@v7
+        with:
+          repository: joakimeriksson/duck-sim
+          path: duck-sim
+          persist-credentials: false
+      - uses: actions/cache@v6
+        with:
+          path: duck-sim/upstream
+          key: duck-sim-upstream-${{ hashFiles('duck-sim/scripts/fetch-upstream.sh') }}
+      - name: Fetch Pollen's repositories into duck-sim
+        run: sh duck-sim/scripts/fetch-upstream.sh
+
+      - name: Tests (none may skip, since everything they read was fetched)
+        run: uv run --locked --project bridge pytest -rs bridge/tests
+        env:
+          NO_SKIPS: 1
+          DUCK_SIM: ${{ github.workspace }}/duck-sim
+          AGENT_SIM_PROTOCOL: ${{ github.workspace }}/agent-sim-protocol
+
+  lint:
+    name: Pyflakes (ruff)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+      # the rules are in ruff.toml; the version is pinned so a new ruff can't turn CI red
+      - run: uvx ruff@0.17.8 check --output-format github

@@ -9,6 +9,9 @@ from bridge.cosim import Options
 from bridge.robot import MOTORS
 
 from .fake_emu import run_standing
+from .model import needs_model
+
+pytestmark = needs_model
 
 BOOT_S = 1.0  # the guest boots ~1-2 s of virtual time before any CAN traffic
 CONTROL_S = 2.5  # 0.5 s on the gantry after the legs are enabled, then ~2 s standing

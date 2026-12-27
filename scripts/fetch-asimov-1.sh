@@ -14,7 +14,9 @@ dest=$here/external/asimov-1
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-curl -sSf "https://api.github.com/repos/menloresearch/asimov-1/git/trees/$SHA?recursive=1" -o "$tmp/tree.json"
+# GITHUB_TOKEN, when set (CI), lifts the API's limit for anonymous callers (60 an hour, per address)
+if [ -n "${GITHUB_TOKEN:-}" ]; then set -- -H "Authorization: Bearer $GITHUB_TOKEN"; else set --; fi
+curl -sSf "$@" "https://api.github.com/repos/menloresearch/asimov-1/git/trees/$SHA?recursive=1" -o "$tmp/tree.json"
 MESHES=${MESHES:-0} python3 -I - "$tmp/tree.json" > "$tmp/files.txt" <<'EOF'
 import json, os, sys
 t = json.load(open(sys.argv[1]))

@@ -48,6 +48,12 @@ uv run --project bridge python -m bridge     # listen on 127.0.0.1:7600, outputs
 uv run --project bridge python -m bridge --help
 ```
 
+Without the model the tests that build the bridge skip, saying what to fetch. So do the ones
+that need `external/encos/`, a duck-sim checkout (`$DUCK_SIM`, default `../duck-sim`) or
+agent-sim-protocol (`$AGENT_SIM_PROTOCOL`, default `~/work/agent-sim-protocol`). CI
+(`.github/workflows/ci.yml`) fetches all of them and runs the tests on Python 3.11 and 3.13 with
+`NO_SKIPS=1`, so a skip fails there; it also runs pyflakes (`uvx ruff check`).
+
 Each session writes `out/bridge/trace.csv` (every 10 ms by default: base
 position and orientation, then q, qd and torque per joint, then `push_n`
 and the IMU sample `imu_gx..imu_gz`, `imu_ax..imu_az`),

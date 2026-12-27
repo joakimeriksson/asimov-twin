@@ -4,7 +4,7 @@ repeats exactly. macOS's cpio writes real inode numbers.
 
     python3 controller/mkcpio.py OUT.cpio DEST=SOURCE[:MODE] ...    (DEST like usr/bin/standstill)
 """
-import os, sys
+import sys
 
 def entry(name: str, mode: int, data: bytes, ino: int) -> bytes:
     name_b = name.encode() + b"\0"
