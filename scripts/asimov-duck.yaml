@@ -1,0 +1,39 @@
+# Asimov 1 and Pollen Robotics' Microduck in one world, under the lock-step kernel: four nodes on
+# one virtual clock.
+#
+# - head, mcb: Asimov's two computers as in scripts/asimov-both.yaml (the emulated Raspberry Pi 5
+#   and the CM5 on its motion control board), the CM5 running the stand-still for the whole run;
+# - duck: Pollen's own image on the emulated RK3566 (sbc-emu --board microduck --dynamixel
+#   lockstep), robotd walking the duck with Pollen's policies (scripts/duck-console.txt);
+# - world: one MuJoCo model with both robots (python -m bridge.v1node --duck): Asimov's motors,
+#   gantry and IMU, the duck's servos, IMU board, face board IMU and time of flight.
+#
+# Run it with BOTH=1 scripts/run-duck-lockstep.sh, which builds Asimov's initramfs and scripts as
+# run-both-lockstep.sh does and sets the environment the kernel hands its nodes. The kernel
+# replaces $LOCKSTEP with the address each node connects to; the shells pass it on as $0.
+name: asimov-duck
+slice_us: 1000
+seed: 0
+until_ms: 90000
+nodes:
+  mcb:
+    cmd: [sh, -c, 'exec "$SBC_EMU/target/release/sbc-emu" run --board asimov-mcb --kernel "$CM5_FIX/Image" --initrd "$OUT/initramfs.cpio.gz" --net lockstep --script "$OUT/mcb.txt" --lockstep "$0" < /dev/null > "$OUT/console.log" 2>&1', $LOCKSTEP]
+  head:
+    cmd: [sh, -c, 'exec "$SBC_EMU/target/release/sbc-emu" run --board asimov-head --kernel "$PI5_FIX/Image" --dtb "$PI5_FIX/bcm2712-rpi-5-b.dtb" --initrd "$PI5_FIX/initramfs.cpio.gz" --net lockstep --script "$OUT/head.txt" --lockstep "$0" < /dev/null > "$OUT/head-console.log" 2>&1', $LOCKSTEP]
+  duck:
+    cmd: [sh, -c, 'exec "$SBC_EMU/target/release/sbc-emu" run --board microduck --emmc "$DUCK_IMAGE" --ram-mb 1024 --dynamixel lockstep --identity "$DUCK_IDENTITY" --append "systemd.debug_shell=ttyS3 systemd.mask=serial-getty@ttyS3.service" --script "$OUT/duck.txt" --lockstep "$0" < /dev/null > "$OUT/duck-console.log" 2> "$OUT/duck-emu.log"', $LOCKSTEP]
+  world:
+    cmd: [sh, -c, 'cd "$ASIMOV_TWIN" && exec uv run --project bridge python -m bridge.v1node --lockstep "$0" --out "$OUT" --trace-every 10 --duck "$DUCK_AT" --duck-sim "$DUCK_SIM" 2> "$OUT/bridge.log"', $LOCKSTEP]
+wires:
+  - [mcb.can_waist_neck, world.can_waist_neck]
+  - [mcb.can_left_leg, world.can_left_leg]
+  - [mcb.can_bms, world.can_bms]
+  - [mcb.can_right_leg, world.can_right_leg]
+  - [mcb.can_left_arm, world.can_left_arm]
+  - [mcb.can_right_arm, world.can_right_arm]
+  - [mcb.eth0, head.eth0, {rate_bps: 1e9, overhead_bytes: 20, delay_us: 0}]
+  - [duck.dynamixel, world.duck_bus, {baud: 1000000}]
+signals:
+  - [world.imu, mcb.imu]
+  - [world.duck_head_imu, duck.head_imu]
+  - [world.duck_tof, duck.tof]

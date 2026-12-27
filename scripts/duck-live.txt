@@ -1,0 +1,10 @@
+# The Microduck's console (its debug shell, ttyS3) in a live run, typed by sbc-emu --script
+# (LIVE=HOST:PORT scripts/run-duck-lockstep.sh): wait for robotd to be healthy (saying why not
+# every 10 s), switch on Pollen's UDP pad (netpadd: its key in the user layer of robotd.toml, as
+# `robotctl configure` writes it; both pad daemons restarted), then type scripts/duck-pad.sh into
+# /run and run it on this console: it turns the live page's lines into pad packets for netpadd.
+# The runner appends the typing of duck-pad.sh (no "\n" in it: --script makes that an Enter).
+wait-serial sh-5.3#
+serial set +H; export SYSTEMD_COLORS=0 SYSTEMD_PAGER= PAGER=cat; n=0; until robotctl health > /tmp/health 2>&1; do n=$((n+1)); [ $((n % 10)) = 0 ] && { echo "== $n s: robotctl health says"; tail -4 /tmp/health; systemctl list-jobs --no-legend | head -4; }; sleep 1; done; printf 'DUCK_%s' READY; echo\r
+wait-serial DUCK_READY
+serial grep -qs '^\[netpad\]' /var/lib/robot/robotd.toml || { echo; echo '[netpad]'; echo 'enabled = true'; } >> /var/lib/robot/robotd.toml; systemctl restart padd netpadd; systemctl is-active netpadd; robotctl health | head -12\r
