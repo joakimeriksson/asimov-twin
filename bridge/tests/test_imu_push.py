@@ -9,6 +9,9 @@ from bridge.cosim import Bridge, Options
 from bridge.sim import FELL_Z, Push, Sim
 
 from .fake_emu import HELLO, Client, Server
+from .model import needs_model
+
+pytestmark = needs_model
 
 MS = 1_000_000
 

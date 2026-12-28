@@ -7,6 +7,9 @@ from bridge.cosim import Options
 from bridge.robot import MOTORS
 
 from .fake_emu import HELLO, Client, Server
+from .model import needs_model
+
+pytestmark = needs_model
 
 LEFT_HIP_PITCH = MOTORS[0]
 A6416 = encos.MODELS[LEFT_HIP_PITCH.model]

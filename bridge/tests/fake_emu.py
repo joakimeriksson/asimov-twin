@@ -30,7 +30,8 @@ HELLO = {
 
 class Client:
     def __init__(self, port: int):
-        self.sock = socket.create_connection(("127.0.0.1", port))
+        # a bridge that dies in its thread never answers: fail after a minute, not hang the run
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=60)
         self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.rfile = self.sock.makefile("rb")
         self.received = hashlib.sha256()  # every byte the bridge sent
