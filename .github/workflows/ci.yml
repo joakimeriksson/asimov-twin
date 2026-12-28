@@ -18,6 +18,9 @@ jobs:
     name: Tests (Python ${{ matrix.python }})
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      # no display on the runner: MuJoCo's renderer (the duck camera's, test_live) on Mesa's EGL
+      MUJOCO_GL: egl
     strategy:
       fail-fast: false
       matrix:
@@ -30,6 +33,19 @@ jobs:
           python-version: ${{ matrix.python }}
           enable-cache: true
           cache-dependency-glob: bridge/uv.lock
+      - name: OpenGL without a display (Mesa's EGL)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libegl1 libgl1-mesa-dri
+      - name: MuJoCo renders off-screen
+        run: |
+          uv run --locked --project bridge python - <<'EOF'
+          import mujoco
+          m = mujoco.MjModel.from_xml_string('<mujoco><worldbody><light pos="0 0 3"/><geom type="box" size=".2 .2 .2"/></worldbody></mujoco>')
+          r = mujoco.Renderer(m, 48, 64)
+          r.update_scene(mujoco.MjData(m))
+          print("MuJoCo", mujoco.__version__, "renders", r.render().shape)
+          EOF
 
       # Asimov 1's MuJoCo model and meshes, at the commit scripts/fetch-asimov-1.sh pins
       - uses: actions/cache@v6
