@@ -35,7 +35,10 @@ Only the page's own requests drive the robots. A line typed on the duck's consol
 root shell, so the server takes a POST only as JSON (another site's page cannot send that without
 a CORS preflight, which this server never allows), from no other origin, and, as for every
 request, under a Host that is an IP address or localhost (no DNS rebinding of another site's name
-onto this port).
+onto this port). Another site's subresource (an `<img>`, a no-cors fetch: `Sec-Fetch-Site` cross-site
+or same-site, not a navigation) gets nothing either: an `<img>` of /duck-console/ would start
+duckctl's tunnel. And the duck console's signalling relay takes only this page's WebSocket: the
+console is given this server's port.
 """
 from __future__ import annotations
 
@@ -329,18 +332,19 @@ class Live:
         self.asimov_url = asimov_url
         self.eyes = DuckEyes(self, duck_camera) if duck_camera else None
         self.console = None                      # Pollen's console page and its signalling relay
-        if duck_identity:
-            try:
-                sys.path.insert(0, str(Path(duck_sim)))
-                from ducksim.duck_console import DuckConsole
-                self.console = DuckConsole(Path(duck_identity))
-            except Exception as e:      # the run goes on without it
-                print(f"live: no duck console: {e}", file=self.log, flush=True)
         threading.Thread(target=self._prepare, args=(duck_origin, duck_sim), daemon=True, name="live-static").start()
         for k, d in enumerate(self.run_dirs):
             threading.Thread(target=self._tail, args=(k, d), daemon=True, name=f"live-events-{k}").start()
         self.server = ThreadingHTTPServer(self.addr, self._handler())
         self.server.daemon_threads = True
+        if duck_identity:
+            try:
+                sys.path.insert(0, str(Path(duck_sim)))
+                from ducksim.duck_console import DuckConsole
+                # its relay takes only the WebSocket of the page this server serves, at this port
+                self.console = DuckConsole(Path(duck_identity), page_port=self.server.server_address[1])
+            except Exception as e:      # the run goes on without it
+                print(f"live: no duck console: {e}", file=self.log, flush=True)
         threading.Thread(target=self.server.serve_forever, daemon=True, name="live-http").start()
         print(f"live: the page at http://{self.addr[0]}:{self.addr[1]}/", file=self.log, flush=True)
 
@@ -706,6 +710,8 @@ class Live:
             def do_GET(self):
                 if not host_ok(self.headers.get("Host")):
                     return self._send(403, b"this page answers only at an IP address or localhost", "text/plain")
+                if foreign_subresource(self.headers):
+                    return self._send(403, b"not as another site's subresource", "text/plain")
                 u = urlparse(self.path)
                 q = {k: v[0] for k, v in parse_qs(u.query).items()}
                 try:
@@ -774,12 +780,20 @@ def host_ok(host: str | None) -> bool:
     return True
 
 
+def foreign_subresource(headers) -> bool:
+    """Another site's request for something to embed (Sec-Fetch-Site cross-site or same-site, not a
+    navigation). Following a link to the page, or typing its address, is a navigation."""
+    site = (headers.get("Sec-Fetch-Site") or "").lower()
+    mode = (headers.get("Sec-Fetch-Mode") or "").lower()
+    return site in ("cross-site", "same-site") and mode != "navigate"
+
+
 def post_ok(headers) -> bool:
     """A POST from the page itself: JSON (anything else from another origin would need no preflight),
     under a Host as `host_ok` takes it, and with no Origin but its own."""
     ctype = (headers.get("Content-Type") or "").split(";")[0].strip().lower()
     origin = headers.get("Origin")
-    return (ctype == "application/json" and host_ok(headers.get("Host"))
+    return (ctype == "application/json" and host_ok(headers.get("Host")) and not foreign_subresource(headers)
             and (origin is None or urlsplit(origin).netloc == headers.get("Host")))
 
 

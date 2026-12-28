@@ -186,6 +186,15 @@ def test_only_the_pages_own_requests_drive_the_duck(live):
     assert status("/live/state?b=0&c=&z=0", {"Host": "rebound.example"}, None) == 403
     assert status("/live/pad", {**js, "Origin": base}) == 200
     assert status("/live/pad", {**js, "Host": "localhost"}) == 200
+    # another site's <img> or no-cors fetch gets nothing; following a link to the page still works
+    assert status("/live/state?b=0&c=&z=0", {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors"}, None) == 403
+    assert status("/duck-console/", {"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "no-cors"}, None) == 403
+    assert status("/live/state?b=0&c=&z=0", {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"}, None) == 200
+
+
+def test_the_ducks_console_relay_takes_only_this_pages_websocket(live):
+    w, base = live
+    assert w.live.console is not None and w.live.console.page_port == int(base.rsplit(":", 1)[1])
 
 
 def post_quiet(base: str, path: str, body: dict) -> bool:
