@@ -3,5 +3,5 @@
 # the profile on the data partition, where Pollen's onboarding puts it). The world's page then reaches Pollen's
 # console through the duck's gateway (--wifi-fwd to its port 9443), and Pollen's mediad streams the camera.
 # @SSID@ and @PSK@: the access point's, duck-sim's defaults unless DUCK_WIFI_SSID / DUCK_WIFI_PSK say otherwise.
-serial nmcli -c no dev wifi list --rescan yes >/dev/null; nmcli -c no dev wifi connect "@SSID@" password "@PSK@" | cat; printf 'WIFI_%s\n' UP\r
+serial nmcli -c no dev wifi list --rescan yes >/dev/null; nmcli -c no dev wifi connect "@SSID@" password "@PSK@" | cat; printf 'WIFI_%s' UP; echo\r
 wait-serial WIFI_UP

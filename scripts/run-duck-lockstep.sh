@@ -61,10 +61,11 @@ if [ -n "$LIVE" ]; then
       printf '%s\n' "serial cat > /run/duck-pad.sh <<'PAD_EOF'\\r"
       grep -v '^ *#' scripts/duck-pad.sh | sed -e 's/$/\\r/' -e 's/^/serial /'
       printf '%s\n' 'serial PAD_EOF\r' 'serial exec bash /run/duck-pad.sh\r'; } > "$OUT/duck.txt"
-    if grep -v '^#' "$OUT/duck.txt" | grep -q -e '\\n' -e '\\t'; then echo "duck.txt: a \\n or \\t would be typed as Enter or Tab" >&2; exit 2; fi
 else
     sed -e "s/@SEED@/$SEED/g" -e "s/@RADIUS@/$RADIUS/g" scripts/duck-console.txt > "$OUT/duck.txt"
 fi
+# sbc-emu's script types \n as Enter and \t as Tab: a line with one would split where it is typed
+if grep -v '^#' "$OUT/duck.txt" | grep -q -e '\\n' -e '\\t'; then echo "duck.txt: a \\n or \\t would be typed as Enter or Tab" >&2; exit 2; fi
 if [ -n "$BOTH" ]; then
     # Asimov's boards as in run-both-lockstep.sh, the stand-still for the whole run
     CM5_FIX=$(cd "${CM5_FIX:-$SBC_EMU/cache/radxa-cm5}" 2>/dev/null && pwd || echo "$SBC_EMU/cache/radxa-cm5")

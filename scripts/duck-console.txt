@@ -3,6 +3,6 @@
 # seed, so the duck walks, stands and turns near where it started, the same way every run.
 # (@SEED@, @RADIUS@: filled in by the runner.)
 wait-serial sh-5.3#
-serial export SYSTEMD_COLORS=0 SYSTEMD_PAGER= PAGER=cat; n=0; until robotctl health > /tmp/health 2>&1; do n=$((n+1)); [ $((n % 10)) = 0 ] && { echo "== $n s: robotctl health says"; tail -4 /tmp/health; systemctl list-jobs --no-legend | head -4; }; sleep 1; done; printf 'DUCK_%s\n' READY\r
+serial export SYSTEMD_COLORS=0 SYSTEMD_PAGER= PAGER=cat; n=0; until robotctl health > /tmp/health 2>&1; do n=$((n+1)); [ $((n % 10)) = 0 ] && { echo "== $n s: robotctl health says"; tail -4 /tmp/health; systemctl list-jobs --no-legend | head -4; }; sleep 1; done; printf 'DUCK_%s' READY; echo\r
 wait-serial DUCK_READY
 serial robotctl health | head -40; robotctl endurance --foreground --seed @SEED@ --w-walk 1 --w-stand 0.3 --w-sit 0 --walk-s 8:14 --stand-s 3:5 --goal-radius @RADIUS@ --fence 1.2 --out /tmp/endurance\r
