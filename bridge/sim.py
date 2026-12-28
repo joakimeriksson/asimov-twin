@@ -69,7 +69,11 @@ def _r6(x: float) -> float:
 
 
 def _lowest_foot_z(model: mujoco.MjModel, data: mujoco.MjData) -> float:
-    foot = [g for g in range(model.ngeom) if "foot" in (mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, g) or "")]
+    """The lowest point of Asimov's feet: its geoms named *foot*, in the pelvis's tree (another robot
+    in the world, such as the duck with its foot_collision soles, is not Asimov)."""
+    root = model.body_rootid[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "pelvis_link")]
+    foot = [g for g in range(model.ngeom) if "foot" in (mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, g) or "")
+            and model.body_rootid[model.geom_bodyid[g]] == root]
     return float(np.min(data.geom_xpos[foot, 2] - model.geom_size[foot, 0]))
 
 

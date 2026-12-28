@@ -28,6 +28,22 @@ def world() -> World:
     return w
 
 
+def test_asimov_comes_off_its_gantry_at_its_own_feet_with_the_duck_in_the_world():
+    """The gantry sets Asimov's feet down where they are, not where the duck's soles (geoms named
+    *foot* too) are: released, the pelvis is where it is without the duck, even with the duck's
+    soles the lowest feet in the world (here its trunk let down 2 cm, as after a fall)."""
+    import mujoco
+
+    w, alone = world(), World(Options(), log=open("/dev/null", "w"))
+    m = w.bridge.sim.model
+    free = [j for j in range(m.njnt) if m.jnt_type[j] == mujoco.mjtJoint.mjJNT_FREE
+            and (mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j) or "").startswith(D.PREFIX)]
+    w.bridge.sim.data.qpos[m.jnt_qposadr[free[0]] + 2] -= 0.02
+    for x in (w, alone):
+        x.bridge.sim.release()
+    assert float(w.bridge.sim.data.qpos[2]) == pytest.approx(float(alone.bridge.sim.data.qpos[2]), abs=1e-9)
+
+
 def test_the_duck_joins_after_everything_of_asimovs():
     w = world()
     m = w.bridge.sim.model
