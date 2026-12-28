@@ -4,6 +4,7 @@ socket, each stepped here by hand as its kernel would (no kernels, no boards).
 Needs a duck-sim checkout as test_duck.py does; skipped without one.
 """
 
+import json
 import math
 import os
 import socket
@@ -100,6 +101,40 @@ def test_a_push_from_the_ducks_page_moves_asimov_in_its_own_world():
     pushed = [p for p in a.bridge.sim.pushes if getattr(p, "dir", "") == "peer"]
     assert len(pushed) == 1 and tuple(pushed[0].vec) == (0.0, 400.0, 0.0) and pushed[0].duration_ns == 100_000_000
     assert float(a.bridge.sim.data.qpos[1]) > y0 + 0.05, "pushed along +y"
+
+
+def test_silence_does_not_end_a_linked_world():
+    """--end-after-silence-ms in Asimov's world of two linked runs: the duck's world waits on its
+    time, so it steps on (and keeps sending its state) after the commands stop."""
+    a, d = pair()
+    a.end_after_silence_ns, a.last_command_ns = 2 * PHYSICS_NS, 0
+    for k in range(8):                       # (an ended world's time stays: `run` would never return)
+        a.on_step(k * PHYSICS_NS, (k + 1) * PHYSICS_NS, [])
+    assert a.ended_ns is None and a.bridge.sim.t_ns == 8 * PHYSICS_NS
+
+
+def test_a_linked_world_is_not_saved(tmp_path):
+    a, d = pair()
+    run(a, 2 * PHYSICS_NS)
+    with pytest.raises(RuntimeError, match="not saved"):
+        a.on_snapshot(a.bridge.sim.t_ns, str(tmp_path / "world.snap"))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_ducks_world_reports_no_pelvis_heights_of_the_asimov_it_never_let_go():
+    """Asimov's release comes over the link into the duck's world, whose Asimov (a ghost) never left
+    its gantry there: its summary says so with None, never Infinity (which no page's JSON reads)."""
+    a, d = pair()
+    a.bridge.sim.release()
+    run(a, 3 * PHYSICS_NS)
+    deadline = time.monotonic() + 20
+    while d.peer.released_ns is None and time.monotonic() < deadline:
+        time.sleep(0.02)
+    run(d, 3 * PHYSICS_NS)
+    s = d.bridge.summary()
+    assert s["released_ns"] is not None
+    assert s["pelvis_z_min"] is None and s["pelvis_z_max"] is None and s["pelvis_z_min_after_release"] is None
+    json.dumps(s, allow_nan=False)
 
 
 def test_a_world_whose_peer_goes_runs_on_alone():

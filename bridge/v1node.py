@@ -215,8 +215,8 @@ class World:
             return [], t + PHYSICS_NS
         if frames:
             self.last_command_ns = max(f["t"] for f in frames)
-        elif (self.duck is None and self.end_after_silence_ns is not None and self.last_command_ns is not None
-              and t - self.last_command_ns >= self.end_after_silence_ns):
+        elif (self.duck is None and self.ghost is None and self.end_after_silence_ns is not None
+              and self.last_command_ns is not None and t - self.last_command_ns >= self.end_after_silence_ns):
             self.ended_ns = t
             print(f"v1node: no command for {self.end_after_silence_ns / 1e6:g} ms since t={self.last_command_ns / 1e9:.3f} s:"
                   f" the world's run ends at {t / 1e9:.3f} s", file=self.log)
@@ -303,7 +303,11 @@ class World:
     def on_snapshot(self, t: int, path: str) -> None:
         """The kernel's snapshot (cosim-kernel --snapshot-at): the whole world, pickled. MuJoCo's
         model is not in it (`restore` loads it again, as the options build it); its data goes as
-        MuJoCo's integration state (mj_getState: all that mj_step reads, exactly)."""
+        MuJoCo's integration state (mj_getState: all that mj_step reads, exactly). A live or a
+        linked run is not saved: it does not repeat (its page or the other run feeds it), and its
+        server and sockets do not pickle."""
+        if self.live is not None or self.peer is not None:
+            raise RuntimeError("a live or linked run is not saved: it does not repeat")
         sim = self.bridge.sim
         spec = mujoco.mjtState.mjSTATE_INTEGRATION
         state = np.empty(mujoco.mj_stateSize(sim.model, spec))
@@ -312,6 +316,9 @@ class World:
         try:
             with open(path + ".part", "wb") as f:
                 _Pickler(f, sim, state, self.log).dump(self)
+        except BaseException:
+            Path(path + ".part").unlink(missing_ok=True)
+            raise
         finally:
             sim.trace_hash = trace_hash
         os.replace(path + ".part", path)
@@ -413,7 +420,7 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, argpa
                    f"{DEFAULT_COSIM_TOOLS}")
     p.add_argument("--end-after-silence-ms", type=float, metavar="MS",
                    help="end the world's run after MS of virtual time without a motor command (once commands began; "
-                        "not with --duck, whose world runs on)")
+                        "not with --duck or a ghost: that world runs on, and a linked run needs its time)")
     p.add_argument("--duck", metavar="X,Y,YAW", help="Pollen's Microduck in the world too, seated at (X, Y) m facing YAW rad (bridge.duck)")
     p.add_argument("--duck-sim", metavar="DIR", help="the duck-sim checkout (default $DUCK_SIM, else ../duck-sim)")
     p.add_argument("--live", metavar="HOST:PORT", help="with --duck: serve the systems view live here (viz/demo/live.py), "
