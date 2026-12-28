@@ -30,9 +30,16 @@ then grows its data as the run goes, and drives Pollen's Microduck as a gamepad 
 
 A live run does not repeat: the page's inputs land at whatever virtual time the world had when
 they arrived. Its events.ndjson still has every one, at the time it went in.
+
+Only the page's own requests drive the robots. A line typed on the duck's console runs in its
+root shell, so the server takes a POST only as JSON (another site's page cannot send that without
+a CORS preflight, which this server never allows), from no other origin, and, as for every
+request, under a Host that is an IP address or localhost (no DNS rebinding of another site's name
+onto this port).
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import math
 import re
@@ -46,7 +53,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlparse, urlsplit
 
 import mujoco
 import numpy as np
@@ -697,6 +704,8 @@ class Live:
                 self.wfile.write(body)
 
             def do_GET(self):
+                if not host_ok(self.headers.get("Host")):
+                    return self._send(403, b"this page answers only at an IP address or localhost", "text/plain")
                 u = urlparse(self.path)
                 q = {k: v[0] for k, v in parse_qs(u.query).items()}
                 try:
@@ -738,6 +747,9 @@ class Live:
                     pass
 
             def do_POST(self):
+                if not post_ok(self.headers):   # another site's page: it could type into the duck's root shell
+                    return self._send(403, json.dumps({"ok": False, "error": "only the page's own JSON"}).encode(),
+                                      "application/json")
                 n = int(self.headers.get("Content-Length") or 0)
                 try:
                     req = json.loads(self.rfile.read(n) or b"{}")
@@ -747,6 +759,28 @@ class Live:
                 self._send(200 if body.get("ok") else 400, json.dumps(body).encode(), "application/json")
 
         return H
+
+
+def host_ok(host: str | None) -> bool:
+    """A Host header no other site's page can carry here: an IP address or localhost. (A rebound
+    DNS name pointing at 127.0.0.1 would make another site's page same-origin with this server.)"""
+    name = urlsplit("//" + (host or "")).hostname or ""
+    if name == "localhost" or name.endswith(".localhost"):
+        return True
+    try:
+        ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    return True
+
+
+def post_ok(headers) -> bool:
+    """A POST from the page itself: JSON (anything else from another origin would need no preflight),
+    under a Host as `host_ok` takes it, and with no Origin but its own."""
+    ctype = (headers.get("Content-Type") or "").split(";")[0].strip().lower()
+    origin = headers.get("Origin")
+    return (ctype == "application/json" and host_ok(headers.get("Host"))
+            and (origin is None or urlsplit(origin).netloc == headers.get("Host")))
 
 
 def copy_three(src: Path, dest: Path) -> None:

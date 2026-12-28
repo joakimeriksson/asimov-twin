@@ -169,6 +169,25 @@ def test_presses_reach_the_duck_spaced_and_a_second_stand_up_is_not_a_second_sta
     assert not json.loads(get(base, "/live/state?b=0&c=&z=0"))["pressing"]
 
 
+def test_only_the_pages_own_requests_drive_the_duck(live):
+    """A line typed on the duck's console runs in its root shell: no other site's page may send one."""
+    _, base = live
+
+    def status(path: str, headers: dict, body: bytes | None = b'{"ly": 0, "lx": 0}') -> int:
+        try:
+            return urllib.request.urlopen(urllib.request.Request(base + path, body, headers), timeout=10).status
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    js = {"Content-Type": "application/json"}
+    assert status("/live/pad", {"Content-Type": "text/plain"}) == 403          # another site's no-cors POST
+    assert status("/live/pad", {**js, "Origin": "http://elsewhere.example"}) == 403
+    assert status("/live/pad", {**js, "Host": "rebound.example:80"}) == 403    # a DNS name rebound onto this port
+    assert status("/live/state?b=0&c=&z=0", {"Host": "rebound.example"}, None) == 403
+    assert status("/live/pad", {**js, "Origin": base}) == 200
+    assert status("/live/pad", {**js, "Host": "localhost"}) == 200
+
+
 def post_quiet(base: str, path: str, body: dict) -> bool:
     try:
         return post(base, path, body)["ok"]
