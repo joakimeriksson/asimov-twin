@@ -104,7 +104,7 @@ if [ -d "$d/.git" ]; then
 else
     rm -rf "$d"          # the .git-less copy scripts/fetch-asimov-1.sh made
     GIT_LFS_SKIP_SMUDGE=1 git clone -q --filter=blob:none --no-checkout \
-        https://github.com/menloresearch/asimov-1.git "$d"
+        https://github.com/asimovinc/asimov-1.git "$d"
 fi
 git -C "$d" sparse-checkout set --no-cone /README.md /electrical/ /sim-model/
 GIT_LFS_SKIP_SMUDGE=1 git -C "$d" checkout -q --detach "$ASIMOV1_SHA"

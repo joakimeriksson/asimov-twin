@@ -8,6 +8,7 @@ from bridge.__main__ import main
 from bridge.robot import MOTORS
 
 from .fake_emu import run_standing
+from .model import needs_model
 
 
 def free_port() -> int:
@@ -16,6 +17,7 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+@needs_model
 def test_cli_session_writes_outputs(tmp_path, capsys):
     port = free_port()
     rc = []

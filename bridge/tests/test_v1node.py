@@ -1,6 +1,7 @@
 """bridge.v1node: the bridge as a v1 world node of the lock-step kernel (COSIM_PLAN.md, A2)."""
 
 import json
+import os
 import socket
 import threading
 from pathlib import Path
@@ -12,8 +13,11 @@ from bridge.cosim import Options
 from bridge.robot import MOTORS
 from bridge.v1node import PORTS, World, load_node_module, main, to_bridge_frame, to_v1_frame
 
+from .model import needs_model
+
 MS = 1_000_000
-TOOLS = Path.home() / "work" / "agent-sim-protocol" / "tools" / "cosim"
+# a checkout of agent-sim-protocol: $AGENT_SIM_PROTOCOL, or ~/work/agent-sim-protocol
+TOOLS = Path(os.environ.get("AGENT_SIM_PROTOCOL") or Path.home() / "work" / "agent-sim-protocol") / "tools" / "cosim"
 
 
 def mit_frames(t: int) -> list[dict]:
@@ -29,6 +33,7 @@ def quiet(**kw) -> World:
     return World(Options(**kw), log=open("/dev/null", "w"))
 
 
+@needs_model
 def test_hello_declares_the_boards_buses_and_the_signals():
     w = quiet()
     assert w.on_hello({"type": "hello", "proto": 1, "id": 2, "name": "world", "t": 0}) == MS
@@ -37,6 +42,7 @@ def test_hello_declares_the_boards_buses_and_the_signals():
     assert all(len(s["layout"]) == 7 == len(s["units"]) for s in w.signals_out)
 
 
+@needs_model
 def test_replies_are_stamped_at_command_plus_latency_inside_the_step():
     w = quiet()
     w.on_hello({"t": 0})
@@ -59,6 +65,7 @@ def test_replies_are_stamped_at_command_plus_latency_inside_the_step():
     assert len(imu["value"]) == 7 and sum(a * a for a in imu["value"][3:6]) > 25  # gravity is in it (the site's axes)
 
 
+@needs_model
 def test_a_reply_due_after_the_step_waits_for_a_later_one():
     w = quiet()
     w.on_hello({"t": 0})
@@ -72,6 +79,7 @@ def test_a_reply_due_after_the_step_waits_for_a_later_one():
     assert w.queue == []
 
 
+@needs_model
 def test_silence_ends_the_worlds_run():
     w = World(Options(), end_after_silence_ns=3 * MS, log=open("/dev/null", "w"))
     w.on_hello({"t": 0})
@@ -90,16 +98,19 @@ def test_frames_map_both_ways():
     assert to_bridge_frame(dict(ev, kind="eth"))["fd"]  # not CAN: the bridge ignores it
 
 
+@needs_model
 @pytest.mark.skipif(not (TOOLS / "node.py").is_file(), reason="agent-sim-protocol checkout not found")
 def test_cli_against_a_kernel_on_a_socket(tmp_path):
     """`python -m bridge.v1node --lockstep tcp:...`: the node connects; this test plays the kernel."""
     srv = socket.create_server(("127.0.0.1", 0))
+    srv.settimeout(60)
     port = srv.getsockname()[1]
     rc = []
     args = ["--lockstep", f"tcp:127.0.0.1:{port}", "--cosim-tools", str(TOOLS), "--out", str(tmp_path), "--release-at", "0.05"]
     th = threading.Thread(target=lambda: rc.append(main(args)))
     th.start()
     conn, _ = srv.accept()
+    conn.settimeout(60)
     f = conn.makefile("rw")
 
     def call(msg):
@@ -130,6 +141,7 @@ def test_node_module_is_found_or_named():
         load_node_module("/nonexistent")
 
 
+@needs_model
 def test_a_steps_events_are_in_time_order_when_rounds_are_split():
     # another node's wake splits the kernel's rounds: replies queued in one step come due in a
     # later one together with the next step's, and must still go out in time order
@@ -143,6 +155,7 @@ def test_a_steps_events_are_in_time_order_when_rounds_are_split():
     assert len([e for e in out if e["type"] == "frame"]) > len(MOTORS) and ts == sorted(ts)
 
 
+@needs_model
 def test_wakes_when_a_queued_reply_is_due():
     # replies due between physics ticks: the world asks to be stepped at the first one's time,
     # not at the next tick, so a controller polling one motor at a time gets its reply in time
@@ -154,6 +167,7 @@ def test_wakes_when_a_queued_reply_is_due():
     assert w.queue == [] and wake == 3 * MS  # nothing queued: the next physics tick
 
 
+@needs_model
 def test_a_restored_world_goes_on_exactly_as_the_one_that_saved(tmp_path):
     """on_snapshot, then World.restore into a fresh world with the same options: the steps after
     it give the same outputs, and at the stop the same trace (its hash too), as going on would."""

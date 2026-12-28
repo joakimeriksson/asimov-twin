@@ -5,6 +5,9 @@ from bridge import encos
 from bridge.cosim import Bridge, Options
 
 from .fake_emu import HELLO
+from .model import needs_model
+
+pytestmark = needs_model
 
 US = 1_000
 
