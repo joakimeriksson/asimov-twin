@@ -8,8 +8,8 @@ scripts/run-both-lockstep.sh writes them). DEST gets everything the page needs:
 
 - index.html (a copy of viz/demo/index.html);
 - data.json: run facts, both consoles with the virtual time of every line, traffic per wire per
-  100 ms, the motor command state per 100 ms, key moments, pelvis height, the props and the
-  head camera of the render scene (viz/demo/scene.py), the mesh table;
+  100 ms, the motor command state per 100 ms, key moments, pelvis height, the props, the room
+  (floor, sun, lamps) and the head camera of the render scene (viz/demo/scene.py), the mesh table;
 - robot.bin: the model's visual meshes, simplified (float32 vertices, then uint32 triangles);
 - livery.bin: one sRGB colour per robot.bin triangle, the orange Asimov 1 look (livery.py);
 - poses.bin: per trace row (100 Hz), every visual mesh's world pose and the head camera's
@@ -38,11 +38,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 sys.path.insert(0, str(HERE))
 from bridge.robot import MOTORS  # noqa: E402
-from scene import HEAD_CAMERA, build_model, props  # noqa: E402
+from scene import HEAD_CAMERA, build_model, props, room  # noqa: E402
 
 BIN_NS = 100_000_000          # traffic and mode bins: 100 ms
 LINE_MAX = 180                # console lines are cut here (a pasted script can be kilobytes)
-ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][A-Za-z0-9]|\x1b[=>78]|[\x00-\x08\x0b-\x1f\x7f]")
+ANSI = re.compile(r"\x1b[P\]_^][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][A-Za-z0-9]|\x1b[=>78]|[\x00-\x08\x0b-\x1f\x7f]")
 
 # console patterns for key moments (generic: Linux, and the markers of this repository's scripts)
 MOMENTS = [
@@ -57,6 +57,11 @@ MOMENTS = [
     {"regex": r"^PING2_RC_0", "label": "{node}: ping again, standing"},
     {"regex": r"^STANDSTILL_DONE", "label": "{node}: controller done"},
     {"regex": r"reboot: Power down", "label": "{node}: powers off"},
+    # the Microduck (scripts/duck-console.txt, Pollen's robotctl endurance)
+    {"regex": r"^Welcome to microduck OS", "label": "{node}: Pollen's OS starts"},
+    {"regex": r"^DUCK_READY", "label": "{node}: robotd healthy"},
+    {"regex": r"\] enable: \{\"accepted\":true", "label": "{node}: stands up"},
+    {"regex": r"\] activity: walk", "label": "{node}: walks"},
 ]
 
 
@@ -73,6 +78,15 @@ def decimate(v: np.ndarray, f: np.ndarray, cell: float) -> tuple[np.ndarray, np.
     nf = nf[(nf[:, 0] != nf[:, 1]) & (nf[:, 1] != nf[:, 2]) & (nf[:, 0] != nf[:, 2])]
     _, keep = np.unique(np.sort(nf, axis=1), axis=0, return_index=True)
     return nv.astype(np.float32), nf[np.sort(keep)].astype(np.uint32)
+
+
+DUCK = "duck/"   # bridge.duck's prefix: the Microduck's bodies, joints and camera in the model
+
+
+def rgba_of(model: mujoco.MjModel, g: int) -> list[float]:
+    """A geom's colour: its material's, else its own."""
+    mat = model.geom_matid[g]
+    return [round(float(x), 4) for x in (model.mat_rgba[mat] if mat >= 0 else model.geom_rgba[g])]
 
 
 def meshes(model: mujoco.MjModel, cell: float):
@@ -97,13 +111,31 @@ def trace_rows(path: Path):
             yield row
 
 
-def poses(model: mujoco.MjModel, trace: Path, geoms: list[int]):
-    """FK of every trace row: per row the geoms' and the head camera's world pose, and the facts."""
+def duck_rows(path: Path | None):
+    """bridge.duck's trace (duck-trace.csv) by t_ns: its columns are the duck's joints, the trunk's
+    free joint as seven (trunk_base_freejoint.0 .. .6)."""
+    if path is None or not path.exists():
+        return {}
+    return {int(r["t_ns"]): r for r in trace_rows(path)}
+
+
+def poses(model: mujoco.MjModel, trace: Path, geoms: list[int], duck_trace: Path | None = None):
+    """FK of every trace row: per row the geoms' and the head camera's world pose, and the facts.
+    With the duck in the model, its joints come from `duck_trace`'s row of the same t_ns (the last
+    one before it, when the two traces do not line up)."""
     data = mujoco.MjData(model)
     cols = []
     free = None
+    ducks = duck_rows(duck_trace)
+    duck_times = sorted(ducks)
+    duck_cols = []
     for j in range(model.njnt):
         name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, j)
+        if name.startswith(DUCK):
+            n = 7 if model.jnt_type[j] == mujoco.mjtJoint.mjJNT_FREE else 4 if model.jnt_type[j] == mujoco.mjtJoint.mjJNT_BALL else 1
+            short = name.removeprefix(DUCK)
+            duck_cols += [(model.jnt_qposadr[j] + k, short if n == 1 else f"{short}.{k}") for k in range(n)]
+            continue
         if model.jnt_type[j] == mujoco.mjtJoint.mjJNT_FREE:
             free = model.jnt_qposadr[j]
         else:
@@ -118,6 +150,13 @@ def poses(model: mujoco.MjModel, trace: Path, geoms: list[int]):
         for adr, c in cols:
             if c in r:
                 q[adr] = float(r[c])
+        if duck_times:
+            import bisect
+            k = bisect.bisect_right(duck_times, int(r["t_ns"])) - 1
+            dr = ducks[duck_times[max(k, 0)]]
+            for adr, c in duck_cols:
+                if c in dr:
+                    q[adr] = float(dr[c])
         data.qpos[:] = q
         mujoco.mj_kinematics(model, data)
         mujoco.mj_camlight(model, data)
@@ -171,7 +210,8 @@ def main() -> None:
     ap.add_argument("dest", type=Path)
     ap.add_argument("--moments", type=Path, help="extra key-moment patterns (JSON list)")
     ap.add_argument("--title", default="ASIMOV 1 · two emulated computers + MuJoCo, one virtual clock")
-    ap.add_argument("--three", type=Path, help="a local three.js package (its build/ and examples/jsm/controls/) to copy next to the page; else the page loads it from cdn.jsdelivr.net")
+    ap.add_argument("--three", type=Path, help="a local three.js package (its build/, examples/jsm/controls/ and examples/jsm/environments/) to copy next to the page; else the page loads it from cdn.jsdelivr.net")
+    ap.add_argument("--duck-sim", help="the duck-sim checkout, for a run with the Microduck (default $DUCK_SIM, else ../duck-sim)")
     ap.add_argument("--cell", type=float, default=0.0008, help="mesh simplification cell, m (default 0.8 mm: fine enough for smooth shading)")
     a = ap.parse_args()
     run_dir = a.run_out / "run"
@@ -202,7 +242,10 @@ def main() -> None:
                 continue
             node = names.get(e.get("node"), str(e.get("node")))
             b = t // BIN_NS
-            if ty == "serial":
+            if ty == "serial" and e.get("port", "console") != "console":   # a bus (the duck's servos)
+                c = counts.setdefault(e["port"], {}).setdefault(node, {})
+                c[b] = c.get(b, 0) + 1
+            elif ty == "serial":
                 consoles.setdefault(node, Console()).feed(t, bytes.fromhex(e["data"]).decode("utf-8", "replace"))
                 t_last = max(t_last, t)
             elif ty == "log":
@@ -236,16 +279,20 @@ def main() -> None:
             con[n] = [[round(t / 1e9, 4), ANSI.sub("", s)[:LINE_MAX]] for t, s in ls]
 
     # --- the trace: poses (FK on the render model), pelvis height, gantry
-    model = build_model()
+    duck = summary.get("duck")
+    model = build_model(duck=duck and {"origin": duck["origin"], "duck_sim": a.duck_sim})
     ms = meshes(model, a.cell)
-    pose, tt, z, pinned = poses(model, a.run_out / "trace.csv", [g for g, *_ in ms])
+    pose, tt, z, pinned = poses(model, a.run_out / "trace.csv", [g for g, *_ in ms],
+                                a.run_out / "duck-trace.csv" if duck else None)
     pose.astype("<f4").tofile(a.dest / "poses.bin")
     voff = foff = 0
     table = []
     with open(a.dest / "robot.bin", "wb") as fh:
-        for _, body, v, f in ms:
+        for g, body, v, f in ms:
             fh.write(v.astype("<f4").tobytes())
             table.append({"body": body, "v": [voff, len(v)]})
+            if body.startswith(DUCK):   # the duck's colours are Pollen's materials (livery.py keeps them)
+                table[-1]["rgba"] = rgba_of(model, g)
             voff += len(v)
         for (_, body, v, f), t in zip(ms, table):
             fh.write(f.astype("<u4").tobytes())
@@ -314,6 +361,7 @@ def main() -> None:
                   "z": [round(x, 4) for x in z], "pinned_until": next((tt[i] / 1e9 for i, p in enumerate(pinned) if not p), None)},
         "meshes": table,
         "props": props(),
+        "room": room(),
         "head_camera": HEAD_CAMERA,
     }
     try:
@@ -333,7 +381,8 @@ def main() -> None:
         for f in (a.three / "build").glob("three*.js"):
             if not f.name.endswith(".min.js") and "webgpu" not in f.name and "tsl" not in f.name:
                 shutil.copy(f, dst / "build" / f.name)
-        shutil.copytree(a.three / "examples/jsm/controls", dst / "examples/jsm/controls")
+        for sub in ("controls", "environments"):
+            shutil.copytree(a.three / "examples/jsm" / sub, dst / "examples/jsm" / sub)
     print(f"{a.dest}: {t_end / 1e9:.1f} s, {sum(len(v) for v in con.values())} console lines, {len(moments)} moments", file=sys.stderr)
 
 

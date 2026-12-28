@@ -64,6 +64,19 @@ The stand-still runs use our own small controller (`controller/standstill.rs`, `
 - both boards' serial consoles, line by line at their virtual time;
 - every wire's traffic, the robot's mode and the pelvis height on a timeline.
 
+## A second robot: Pollen's Microduck
+
+[Pollen Robotics' Microduck](https://github.com/pollen-robotics/microduck) can share the world. Its computer, an RK3566 emulated by [duck-sim](https://github.com/joakimeriksson/duck-sim) and sbc-emu, boots Pollen's own production image. Its servo bus runs to the same MuJoCo world as Asimov's, through the same lock-step kernel. Pollen's robotd stands the duck up and walks it with Pollen's policies while Asimov stands beside it: four nodes on one clock, and repeat runs are byte-identical.
+
+```sh
+BOTH=1 SBC_EMU=../sbc-emu DUCK_SIM=../duck-sim OUT=out/asimov-duck sh scripts/run-duck-lockstep.sh
+sh viz/demo/run-demo.sh out/asimov-duck
+```
+
+To drive the duck yourself, run it live: `LIVE=127.0.0.1:8785` serves the same page while the run goes, and the page becomes the duck's gamepad (walk, turn, look, sit, emotions, pushes on either robot).
+
+It needs a duck-sim checkout with Pollen's files fetched, and Pollen's microduck-os image ([AS1-README.md](AS1-README.md#a-second-robot-in-the-same-world-pollens-microduck-phase-9)).
+
 ## Repository layout
 
 | Path | What it is |
@@ -84,6 +97,8 @@ The stand-still runs use our own small controller (`controller/standstill.rs`, `
 | [sbc-emu](https://github.com/joakimeriksson/sbc-emu) | The board emulator: Raspberry Pi 5 and RK3588 machines that boot unmodified Linux |
 | [agent-sim-protocol](https://github.com/joakimeriksson/agent-sim-protocol) | The lock-step protocol and kernel that keeps emulators and simulators on one clock |
 | [menloresearch/asimov-1](https://github.com/menloresearch/asimov-1) | Menlo Research's open design: schematics, mechanical files, MuJoCo model |
+| [duck-sim](https://github.com/joakimeriksson/duck-sim) | The Microduck's world models (servos, IMUs, time of flight) and its run setup |
+| [pollen-robotics/microduck](https://github.com/pollen-robotics/microduck) | Pollen Robotics' Microduck: its software, and with microduck_rl its MuJoCo model and policies |
 | [MuJoCo](https://mujoco.org/) | The physics engine |
 
 ## License
@@ -92,4 +107,4 @@ asimov-twin's own code and documents are under the BSD 3-Clause License ([LICENS
 
 Nothing of Menlo's is in this repository. `scripts/fetch-asimov-1.sh` fetches the hardware files and MuJoCo model into `external/`, where they keep their own licenses: CERN-OHL-S-2.0 for the hardware and GPL-2.0 for the software.
 
-asimov-twin is an independent project, not affiliated with or endorsed by Menlo Research. Asimov 1 is their robot; the name only says which hardware is emulated.
+asimov-twin is an independent project, not affiliated with or endorsed by Menlo Research. Asimov 1 is their robot; the name only says which hardware is emulated. Nor is it affiliated with Pollen Robotics: the Microduck is theirs, and its files (model meshes under CC BY-NC-SA 4.0, software under Apache-2.0) are fetched by duck-sim, never stored here.

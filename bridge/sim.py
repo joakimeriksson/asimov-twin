@@ -69,13 +69,21 @@ def _r6(x: float) -> float:
 
 
 def _lowest_foot_z(model: mujoco.MjModel, data: mujoco.MjData) -> float:
-    foot = [g for g in range(model.ngeom) if "foot" in (mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, g) or "")]
+    """The lowest point of Asimov's feet: its geoms named *foot*, in the pelvis's tree (another robot
+    in the world, such as the duck with its foot_collision soles, is not Asimov)."""
+    root = model.body_rootid[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "pelvis_link")]
+    foot = [g for g in range(model.ngeom) if "foot" in (mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, g) or "")
+            and model.body_rootid[model.geom_bodyid[g]] == root]
     return float(np.min(data.geom_xpos[foot, 2] - model.geom_size[foot, 0]))
 
 
-def load_model(xml: Path = MODEL_XML, timestep: float = TIMESTEP) -> mujoco.MjModel:
+def load_model(xml: Path = MODEL_XML, timestep: float = TIMESTEP, attach=None) -> mujoco.MjModel:
     """Compile Menlo's model with one torque actuator per motor (in MOTORS order)
-    and a gantry weld on the pelvis, the feet just above the floor at qpos0."""
+    and a gantry weld on the pelvis, the feet just above the floor at qpos0.
+
+    `attach(spec)`, when given, adds more to the world before the last compile (another robot:
+    `bridge.duck`). It comes after everything of Asimov's, so Asimov's joints, actuators and
+    sensors keep their indices: its 25 motors are still actuators 0..24."""
     if not xml.exists():
         raise FileNotFoundError(f"{xml}: run `MESHES=1 sh scripts/fetch-asimov-1.sh` first")
     spec = mujoco.MjSpec.from_file(str(xml))
@@ -104,6 +112,8 @@ def load_model(xml: Path = MODEL_XML, timestep: float = TIMESTEP) -> mujoco.MjMo
     eq.objtype = mujoco.mjtObj.mjOBJ_BODY
     eq.name1 = "pelvis_link"
     eq.solref = [0.004, 1.0]
+    if attach is not None:
+        attach(spec)
     return spec.compile()
 
 
@@ -137,9 +147,14 @@ class Sim:
         heartbeat_ns: int = encos.HEARTBEAT_TIMEOUT_NS,
         trace_every: int = 10,
         pushes: list[Push] | tuple[Push, ...] = (),
+        attach=None,
     ):
-        self.model = load_model(xml)
+        # attach: more in the world than Asimov (load_model); what drives it joins `riders`
+        self.model = load_model(xml, attach=attach)
         self.data = mujoco.MjData(self.model)
+        # others in the world (bridge.duck's Microduck): pre_step() before each mj_step, after
+        # Asimov's torques are set, and post_step(dt_s) after it
+        self.riders: list = []
         self.dt_ns = int(round(self.model.opt.timestep * 1e9))
         self.heartbeat_ns = heartbeat_ns
         self.t_ns = 0
@@ -157,8 +172,9 @@ class Sim:
         n = len(self.motors)
         self.qadr = np.array([m.qadr for m in self.motors])
         self.dadr = np.array([m.dadr for m in self.motors])
-        self.tau_lo = self.model.actuator_ctrlrange[:, 0].copy()
-        self.tau_hi = self.model.actuator_ctrlrange[:, 1].copy()
+        # Asimov's motors are actuators 0..n-1; another robot's come after (load_model's attach)
+        self.tau_lo = self.model.actuator_ctrlrange[:n, 0].copy()
+        self.tau_hi = self.model.actuator_ctrlrange[:n, 1].copy()
         # MIT setpoints, one row per motor; `active` false = no command (zero torque).
         self.kp = np.zeros(n)
         self.kd = np.zeros(n)
@@ -266,7 +282,7 @@ class Sim:
         q, qd = self._motor_angles()
         tau = self.kp * (self.p_des - q) + self.kd * (self.v_des - qd) + self.t_ff
         tau = np.clip(np.where(self.active, tau, 0.0), self.tau_lo, self.tau_hi)  # each motor's limit
-        d.ctrl[:] = np.clip(self.T.T @ tau, self.tau_lo, self.tau_hi)  # on the joints
+        d.ctrl[: len(self.motors)] = np.clip(self.T.T @ tau, self.tau_lo, self.tau_hi)  # on the joints
         f = np.zeros(3)
         for p in self.pushes:
             if p.t_ns <= self.t_ns < p.t_ns + p.duration_ns:
@@ -278,9 +294,13 @@ class Sim:
         """One physics step of TIMESTEP: motor torques from the current state, then mj_step."""
         d = self.data
         self.tau, self.push_n = self._inputs()
+        for r in self.riders:
+            r.pre_step()
         mujoco.mj_step(self.model, d)
         self.steps += 1
         self.t_ns += self.dt_ns
+        for r in self.riders:
+            r.post_step(self.dt_ns / 1e9)
         if self.on_step is not None:
             self.on_step()
         z = float(d.qpos[2])

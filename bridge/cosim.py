@@ -28,6 +28,7 @@ their frame time at the bus bit rate. Everything is deterministic.
 from __future__ import annotations
 
 import json
+import math
 import random
 import socket
 from dataclasses import dataclass, field
@@ -250,14 +251,18 @@ class Bridge:
     def summary(self) -> dict:
         s = self.sim
         st = s.stats
+
+        def z(x: float) -> float | None:  # None until this world's pelvis was free (a ghost's never is)
+            return round(x, 6) if s.released_ns is not None and math.isfinite(x) else None
+
         return {
             "node": (self.hello or {}).get("node"),
             "t_end_ns": self.t,
             "physics_steps": s.steps,
             "released_ns": s.released_ns,
-            "pelvis_z_min": None if s.released_ns is None else round(st.pelvis_z_min, 6),
-            "pelvis_z_max": None if s.released_ns is None else round(st.pelvis_z_max, 6),
-            "pelvis_z_min_after_release": None if s.released_ns is None else round(st.pelvis_z_min, 6),
+            "pelvis_z_min": z(st.pelvis_z_min),
+            "pelvis_z_max": z(st.pelvis_z_max),
+            "pelvis_z_min_after_release": z(st.pelvis_z_min),
             "pelvis_z_end": round(float(s.data.qpos[2]), 6),
             "fell": st.fell,
             "pushes": [{"t_ns": p.t_ns, "force_n": p.force_n, "dir": p.dir, "duration_ns": p.duration_ns} for p in s.pushes],

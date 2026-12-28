@@ -1,0 +1,24 @@
+# The Microduck alone in Asimov's world, under the lock-step kernel: Pollen's own image on the
+# emulated RK3566 (sbc-emu --board microduck --dynamixel lockstep) and the MuJoCo world
+# (python -m bridge.v1node --duck), where Asimov 1 hangs in its gantry with no board to drive it.
+#
+# The duck's servo bus is one serial wire at 1 Mbaud, board to world; its face board's IMU and
+# its time of flight are the world's signals into the board. Run it with
+# scripts/run-duck-lockstep.sh, which sets ASIMOV_TWIN, SBC_EMU, DUCK_SIM, DUCK_IMAGE,
+# DUCK_IDENTITY, DUCK_AT and OUT in the environment the kernel hands its nodes, and writes
+# $OUT/duck.txt (scripts/duck-console.txt). The kernel replaces $LOCKSTEP with the address each
+# node connects to; the shells below pass it on as $0.
+name: duck-alone
+slice_us: 1000
+seed: 0
+until_ms: 90000
+nodes:
+  duck:
+    cmd: [sh, -c, 'exec "$SBC_EMU/target/release/sbc-emu" run --board microduck --emmc "$DUCK_IMAGE" --ram-mb 1024 --dynamixel lockstep --identity "$DUCK_IDENTITY" --append "systemd.debug_shell=ttyS3 systemd.mask=serial-getty@ttyS3.service" --script "$OUT/duck.txt" --lockstep "$0" < /dev/null > "$OUT/duck-console.log" 2> "$OUT/duck-emu.log"', $LOCKSTEP]
+  world:
+    cmd: [sh, -c, 'cd "$ASIMOV_TWIN" && exec uv run --project bridge python -m bridge.v1node --lockstep "$0" --out "$OUT" --trace-every 10 --duck "$DUCK_AT" --duck-sim "$DUCK_SIM" 2> "$OUT/bridge.log"', $LOCKSTEP]
+wires:
+  - [duck.dynamixel, world.duck_bus, {baud: 1000000}]
+signals:
+  - [world.duck_head_imu, duck.head_imu]
+  - [world.duck_tof, duck.tof]
